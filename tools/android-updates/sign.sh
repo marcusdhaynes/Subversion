@@ -11,12 +11,37 @@ if [[ "$PHASE" == proof ]]; then
 else
  [[ "$GITHUB_REF" == refs/heads/main && -n "$KEYSTORE_B64" && -n "$SIGNING_STORE_PASSWORD" && -n "$SIGNING_KEY_PASSWORD" && -n "$KEY_ALIAS" ]]
  key="$scratch/android-distribution.p12"
+fi
+if [[ "$PHASE" == production ]]; then
+ [[ "$(cat signing-input/source-sha)" == "$GITHUB_SHA" ]]
+ [[ $(wc -l < signing-input/SHA256SUMS.txt) == 1 ]]
+ grep -Ex '[0-9a-f]{64}  Android-unsigned\.apk' signing-input/SHA256SUMS.txt
+ [[ -f signing-input/Android-unsigned.apk && ! -L signing-input/Android-unsigned.apk ]]
+ (cd signing-input && sha256sum --check --strict SHA256SUMS.txt)
+ builds=(signing-input/Android-unsigned.apk)
+else
+ mapfile -t builds < <(find src-tauri/gen/android/app/build/outputs/apk -name '*unsigned.apk' -type f)
+fi
+[[ "${#builds[@]}" == 1 ]]
+tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+id="$(python3 -c 'import json; print(json.load(open("src-tauri/tauri.conf.json"))["identifier"])')"
+if [[ "$PHASE" == production ]]; then id+=".stable"; fi
+check_apk() {
+ local report="$1"
+ grep -F "package: name='$id' versionCode='$VERSION_CODE'" "$report"
+ grep -E "^targetSdkVersion:'(3[5-9]|[4-9][0-9])'$" "$report"
+ for abi in arm64-v8a x86_64; do grep -E "^native-code:.*'$abi'" "$report"; done
+ if grep -q '^application-debuggable' "$report"; then echo 'Unexpected debuggable APK'; exit 1; fi
+ grep -F 'android.permission.REQUEST_INSTALL_PACKAGES' "$report"
+ grep -F 'android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION' "$report"
+}
+
+"$tools/aapt" dump badging "${builds[0]}" > "$scratch/unsigned-package.txt"
+check_apk "$scratch/unsigned-package.txt"
+if [[ "$PHASE" == production ]]; then
  printf '%s' "$KEYSTORE_B64" | base64 --decode > "$key"
  unset KEYSTORE_B64
 fi
-mapfile -t builds < <(find src-tauri/gen/android/app/build/outputs/apk -name '*unsigned.apk' -type f)
-[[ "${#builds[@]}" == 1 ]]
-tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
 mkdir -p candidate
 "$tools/zipalign" -p -f 4 "${builds[0]}" "$scratch/aligned.apk"
 "$tools/apksigner" sign --ks "$key" --ks-key-alias "$KEY_ALIAS" --ks-pass env:SIGNING_STORE_PASSWORD --key-pass env:SIGNING_KEY_PASSWORD --out candidate/Android.apk "$scratch/aligned.apk"
@@ -24,13 +49,7 @@ mkdir -p candidate
 found="$(sed -nE '/SHA-256 digest:/s/.*digest: ([0-9a-f]{64})$/\1/p' candidate/certificate.txt | sort -u)"
 test "$found" = "$APP_CERT_SHA256"
 "$tools/aapt" dump badging candidate/Android.apk > candidate/package.txt
-id="$(python3 -c 'import json; print(json.load(open("src-tauri/tauri.conf.json"))["identifier"])')"
-grep -F "package: name='$id' versionCode='$VERSION_CODE'" candidate/package.txt
-grep -E "^targetSdkVersion:'(3[5-9]|[4-9][0-9])'$" candidate/package.txt
-for abi in arm64-v8a x86_64; do grep -E "^native-code:.*'$abi'" candidate/package.txt; done
-if grep -q '^application-debuggable' candidate/package.txt; then echo 'Unexpected debuggable APK';exit 1;fi
-grep -F 'android.permission.REQUEST_INSTALL_PACKAGES' candidate/package.txt
-grep -F 'android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION' candidate/package.txt
+check_apk candidate/package.txt
 (cd candidate && sha256sum Android.apk > SHA256SUMS.txt)
 printf 'Build mode: %s\nSource commit: %s\nNo publication performed.\n' "$PHASE" "$GITHUB_SHA" > candidate/README.txt
 if [[ "$PHASE" == production ]]; then

@@ -18,7 +18,8 @@ for name in ["REQUEST_INSTALL_PACKAGES","UPDATE_PACKAGES_WITHOUT_USER_ACTION","R
     ET.SubElement(m,"uses-permission",{attr("name"):"android.permission."+name})
 ET.SubElement(launchers[0],"meta-data",{attr("name"):"android.app.shortcuts",attr("resource"):"@xml/somniel_android_update_shortcuts"})
 ET.SubElement(app,"activity",{attr("name"):"somniel.updates.UpdateSettings",attr("exported"):"true",attr("label"):"Android Updates"})
-ET.SubElement(app,"receiver",{attr("name"):"somniel.updates.UpdateReceiver",attr("exported"):"false"})
+receiver=ET.SubElement(app,"receiver",{attr("name"):"somniel.updates.UpdateReceiver",attr("exported"):"false"})
+ET.SubElement(ET.SubElement(receiver,"intent-filter"),"action",{attr("name"):"android.intent.action.MY_PACKAGE_REPLACED"})
 ET.SubElement(app,"service",{attr("name"):"somniel.updates.UpdateJob",attr("exported"):"true",attr("permission"):"android.permission.BIND_JOB_SERVICE"})
 tree.write(manifest,encoding="UTF-8",xml_declaration=True)
 pkg=json.loads((root/"tauri.conf.json").read_text())["identifier"]
