@@ -34,6 +34,8 @@ jobs:
         run: |
           set -euo pipefail
           node -e "const fs=require('fs'),p='src-tauri/tauri.conf.json',c=JSON.parse(fs.readFileSync(p));c.identifier='com.marcusdhaynes.subversion.preview';c.productName='Subversion Preview';fs.writeFileSync(p,JSON.stringify(c,null,2))"
+          npm run tauri -- icon app-icon.svg
+          test -s src-tauri/icons/icon.png
           npm run tauri -- android init --ci
           npm run tauri -- android build --debug --apk --target aarch64 --target x86_64 --ci
           mkdir -p "$RUNNER_TEMP/Subversion-apk"
