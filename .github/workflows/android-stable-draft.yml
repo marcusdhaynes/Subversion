@@ -1,0 +1,98 @@
+name: Subversion signed Android channel draft
+on:
+  workflow_dispatch:
+    inputs:
+      production:
+        type: boolean
+        default: false
+        description: Build a stable APK (requires separately provisioned protected signing credentials)
+      version_code:
+        type: number
+        required: false
+        description: Strictly increasing app release version code
+permissions:
+  contents: read
+jobs:
+  build:
+    if: github.event_name != 'workflow_dispatch' || inputs.production != true || (github.ref == 'refs/heads/main' && vars.ANDROID_STABLE_CHANNEL_ENABLED == 'true')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      PHASE: ${{ github.event_name == 'workflow_dispatch' && inputs.production == true && 'production' || 'proof' }}
+      VERSION_CODE: ${{ github.event_name == 'workflow_dispatch' && inputs.production == true && inputs.version_code || 501 }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '24'
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
+        with:
+          packages: platform-tools
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,x86_64-linux-android
+      - name: Prepare app dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Create disposable test signer
+        if: env.PHASE == 'proof'
+        env:
+          SIGNING_STORE_PASSWORD: disposable-test-only
+        run: |
+          keytool -genkeypair -noprompt -storetype PKCS12 -keystore "$RUNNER_TEMP/test-signing.p12" -storepass:env SIGNING_STORE_PASSWORD -keypass:env SIGNING_STORE_PASSWORD -alias updater-test -keyalg RSA -keysize 2048 -validity 3 -dname "CN=Disposable Android updater proof"
+          KEY="$RUNNER_TEMP/test-signing.p12"
+          DIGEST=$(keytool -exportcert -keystore "$KEY" -storepass:env SIGNING_STORE_PASSWORD -alias updater-test | sha256sum | cut -d' ' -f1)
+          echo "APP_CERT_SHA256=$DIGEST" >> "$GITHUB_ENV"
+      - name: Assert the expected stable signer fingerprint before building
+        if: env.PHASE == 'production'
+        env:
+          STABLE_CERT_SHA256: ${{ vars.ANDROID_CERT_SHA256 }}
+          LAST_PUBLISHED_VERSION: ${{ vars.ANDROID_LAST_PUBLISHED_VERSION_CODE }}
+        run: |
+          [[ "$STABLE_CERT_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          python3 -c 'import os; assert 0 <= int(os.environ["LAST_PUBLISHED_VERSION"]) < int(os.environ["VERSION_CODE"]) <= 2100000000'
+          echo "APP_CERT_SHA256=$STABLE_CERT_SHA256" >> "$GITHUB_ENV"
+      - name: Compile app-owned updater into a non-debuggable APK
+        run: |
+          set -euo pipefail
+          python3 tools/android-updates/configure.py "$PHASE" 'subversion' 'Subversion'
+          npm pkg set scripts.tauri=tauri
+          export NDK_HOME=$(find "$ANDROID_HOME/ndk" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          test -d "$NDK_HOME"
+          npm run tauri -- android init --ci
+          npm run tauri -- icon app-icon.svg
+          test -s src-tauri/icons/icon.png
+          python3 tools/android-updates/inject.py
+          npm run tauri -- android build --apk --target aarch64 --target x86_64 --ci
+      - name: Sign, verify and describe exact immutable APK
+        env:
+          KEYSTORE_B64: ${{ env.PHASE == 'production' && secrets.ANDROID_KEYSTORE_BASE64 || '' }}
+          SIGNING_STORE_PASSWORD: ${{ env.PHASE == 'production' && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
+          SIGNING_KEY_PASSWORD: ${{ env.PHASE == 'production' && secrets.ANDROID_KEY_PASSWORD || '' }}
+          KEY_ALIAS: ${{ env.PHASE == 'production' && vars.ANDROID_KEY_ALIAS || '' }}
+        run: bash tools/android-updates/sign.sh
+      - name: Enable KVM
+        if: env.PHASE == 'proof'
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Verify clean install and updater settings on Android 14
+        if: env.PHASE == 'proof'
+        uses: reactivecircus/android-emulator-runner@b530d96654c385303d652368551fb075bc2f0b6b
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          script: bash tools/android-updates/smoke.sh
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: Subversion-Android-${{ env.PHASE }}-no-publication
+          path: candidate/
+          if-no-files-found: error

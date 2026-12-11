@@ -1,0 +1,13 @@
+# Android distribution draft for Subversion
+Stable candidate ID: `com.marcusdhaynes.subversion.stable`. It differs from the delivered `.preview` ID and the Tauri source ID. No conflicting ID was observed in the inspected current repositories, APK evidence, or public listings available to the audit. Confirm final namespace, actual target devices, and Android developer verification before releasing; this does not reserve a Play Store ID.
+
+## Migration
+Install stable alongside the preview. Use the existing JSON project export/import and keep original media files; reconnect the media in the new build. IndexedDB resume state is local. Do not uninstall or overwrite the preview to force migration. Old preview OS signing identities cannot be changed.
+
+## Build and custody
+Only a future main-branch manual build with explicit provisioning is allowed to sign the stable ID. The owner must use a retained app-specific signing identity, separate from debug keys, and approved secret storage with access controls. The draft requires `ANDROID_STABLE_CHANNEL_ENABLED`, `ANDROID_CERT_SHA256`, `ANDROID_KEY_ALIAS`, `ANDROID_LAST_PUBLISHED_VERSION_CODE`, and keystore/password secrets; nothing is provisioned here. Keep the key out of the repository, build caches, and artifacts. This workflow only prepares candidate artifacts; it does not create a release, upload publicly, change Play settings, or authorize further publication.
+
+## Channel
+Production stable will offer Android Updates from the app icon's shortcut. Auto-install is off by default; Android 12+ users opt in and use Android Settings for install-source permission. The worker checks in the background, validates schema and package identity, HTTPS origin/redirects, APK digest, exact versionCode, target SDK, and both installed and candidate signing certificates. Android decides whether a prompt is required. A pending user-action result stops the session and directs users to the official manual release. No protected prompt is suppressed.
+
+Future publishing: first create immutable `android-v<versionCode>/Android.apk`; verify public bytes, then publish the schema 1 manifest on the `android-stable` release. Confirm new release is strictly newer than the live, verified channel watermark. Qualify two successors signed by the permanent app key on Android 14 and 16 with app data retained and no install taps, after the ordinary opt-in and device permission. The disposable proof only qualifies build, signature and settings/launch; it deliberately contains no production feed URL. It does not establish silent update or physical-device behavior.
