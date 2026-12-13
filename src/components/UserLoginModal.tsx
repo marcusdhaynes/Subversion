@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { CollaboratorUser } from '../types/subtitle';
 import { User, X, Check, ExternalLink } from 'lucide-react';
+import { SomnielLoginPanel } from '../somniel/SomnielLogin';
 
 interface UserLoginModalProps {
   isOpen: boolean;
@@ -51,7 +52,7 @@ export const UserLoginModal: React.FC<UserLoginModalProps> = ({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-md">
       <div
-        className="w-full max-w-sm crystal-glass rounded-2xl shadow-2xl overflow-hidden font-sans text-xs transition-colors duration-200"
+        className="w-full max-w-sm max-h-[92vh] overflow-y-auto crystal-glass rounded-2xl shadow-2xl font-sans text-xs transition-colors duration-200"
         style={{
           boxShadow: '0 25px 50px -12px rgba(0,0,0,0.5), 0 0 20px var(--accent-glow)',
           borderColor: 'var(--border-glass)',
@@ -75,6 +76,15 @@ export const UserLoginModal: React.FC<UserLoginModalProps> = ({
           >
             <X className="w-4 h-4" />
           </button>
+        </div>
+
+        {/* Somniel Login: canonical hosted panel, loaded at runtime.
+            Additive — the local collaborator profile below is unchanged. */}
+        <div className="p-4 pb-0">
+          <SomnielLoginPanel />
+          <p className="text-[10px] text-[var(--text-muted)] mt-3">
+            Your local collaborator profile still works without an account.
+          </p>
         </div>
 
         <form onSubmit={handleSave} className="p-4 space-y-3">
