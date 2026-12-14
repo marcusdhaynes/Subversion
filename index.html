@@ -2,7 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>Subversion - Collaborative Subtitle Editor</title>
     <meta name="description" content="Ultra-fast, lightweight real-time collaborative subtitle editor for Web, Windows, Android, and iOS." />
     <meta property="og:title" content="Subversion - Collaborative Subtitle Editor" />
@@ -42,7 +42,7 @@
         } catch(e) {}
       })();
     </script>
-  </head>
+  <style id="somniel-safe-area">:root{--somniel-sat:env(safe-area-inset-top,0px);--somniel-sab:env(safe-area-inset-bottom,0px)}body{padding-top:var(--somniel-sat);padding-bottom:var(--somniel-sab);box-sizing:border-box}#root{min-height:calc(100dvh - var(--somniel-sat) - var(--somniel-sab))}</style></head>
   <body class="antialiased selection:bg-neutral-400/20">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
