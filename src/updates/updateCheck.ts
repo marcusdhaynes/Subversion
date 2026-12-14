@@ -4,7 +4,7 @@
 export const GITHUB_OWNER = 'marcusdhaynes';
 export const GITHUB_REPO = 'Subversion';
 /** Current app version, from package.json at rollout time. 'unknown' if the repo has none. */
-export const CURRENT_VERSION = '0.0.0';
+export const CURRENT_VERSION = '0.1.0'; // matches src-tauri/tauri.conf.json; CI stamps release builds
 export const LATEST_RELEASE_URL =
   `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/releases/latest`;
 
@@ -51,7 +51,10 @@ export async function fetchLatestRelease(): Promise<UpdateInfo | null> {
   const parsed = parseSemver(tag);
   if (!parsed) return null;
   const assets: any[] = Array.isArray(data?.assets) ? data.assets : [];
-  const asset = assets.find((a) => typeof a?.browser_download_url === 'string');
+  // Prefer the installable Android APK; never a checksum/metadata asset.
+  const asset =
+    assets.find((a) => /\.apk$/i.test(String(a?.name ?? '')) && a?.browser_download_url) ??
+    assets.find((a) => typeof a?.browser_download_url === 'string' && !/\.(sha256|txt|json|bundle)$/i.test(String(a?.name ?? '')));
   return {
     version: parsed.join('.'),
     tag,
