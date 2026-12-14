@@ -1,0 +1,85 @@
+name: Android full release APK
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["src/**", "src-tauri/**", "public/**", "web/**", "index.html", "package.json", ".github/workflows/android-release.yml"]
+permissions:
+  contents: write
+concurrency:
+  group: android-release-${{ github.sha }}
+  cancel-in-progress: false
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - name: Stamp version
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="0.1.$(git rev-list --count HEAD)"
+          python3 - "$VERSION" <<'PY'
+          import json, re, sys, pathlib
+          v = sys.argv[1]
+          for f in ["package.json", "src-tauri/tauri.conf.json"]:
+              p = pathlib.Path(f); d = json.loads(p.read_text()); d["version"] = v
+              p.write_text(json.dumps(d, indent=2) + "\n")
+          p = pathlib.Path("src/updates/updateCheck.ts"); t = p.read_text()
+          t2 = re.sub(r"CURRENT_VERSION = ['\"][^'\"]+['\"]", "CURRENT_VERSION = '" + v + "'", t, count=1)
+          assert t2 != t
+          p.write_text(t2)
+          PY
+      - run: npm install --no-audit --no-fund
+      - run: npx tauri icon app-icon.svg
+      - name: Select installed Android NDK
+        run: |
+          ndk_dir=$(find "$ANDROID_HOME/ndk" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
+          echo "NDK_HOME=$ndk_dir" >> "$GITHUB_ENV"
+      - run: npx tauri android init --ci
+      - run: npx tauri android build --apk --target aarch64
+      - name: Sign APK with stable release key
+        shell: bash
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.SUBVERSION_ANDROID_STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.SUBVERSION_ANDROID_KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.SUBVERSION_ANDROID_KEY_ALIAS }}
+          CERT_SHA256: ${{ vars.SUBVERSION_ANDROID_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          if [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ]; then echo "::error::Signing secrets required"; exit 1; fi
+          APK=$(find src-tauri/gen/android/app/build/outputs/apk -type f -name '*unsigned.apk' | head -n 1)
+          test -n "$APK"
+          TOOLS=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
+          base64 --decode ".github/signing/subversion-release.p12.enc.b64" | openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -pass env:KEYSTORE_PASSWORD > "$RUNNER_TEMP/release.p12"
+          mkdir -p android-output
+          "$TOOLS/zipalign" -f -p 4 "$APK" "$RUNNER_TEMP/aligned.apk"
+          "$TOOLS/apksigner" sign --ks "$RUNNER_TEMP/release.p12" --ks-key-alias "$KEY_ALIAS" --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEY_PASSWORD --out android-output/Subversion-Android.apk "$RUNNER_TEMP/aligned.apk"
+          "$TOOLS/apksigner" verify --verbose --print-certs android-output/Subversion-Android.apk | tee "$RUNNER_TEMP/certs.txt"
+          grep -qi "certificate SHA-256 digest: $CERT_SHA256" "$RUNNER_TEMP/certs.txt"
+          cd android-output && sha256sum Subversion-Android.apk > Subversion-Android.apk.sha256
+      - name: Publish proper GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          VERSION="0.1.$(git rev-list --count HEAD)"
+          gh release create "v$VERSION" android-output/Subversion-Android.apk android-output/Subversion-Android.apk.sha256 --repo "$GITHUB_REPOSITORY" --title "Subversion v$VERSION" --notes "Full Subversion Android release." || gh release upload "v$VERSION" android-output/Subversion-Android.apk android-output/Subversion-Android.apk.sha256 --repo "$GITHUB_REPOSITORY" --clobber
+          gh release edit "v$VERSION" --repo "$GITHUB_REPOSITORY" --prerelease=false --draft=false
