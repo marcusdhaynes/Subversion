@@ -1,5 +1,5 @@
 import React from 'react';
-import { applyUpdate } from './updateCheck';
+import { applyUpdate, isNativeApp } from './updateCheck';
 import { useUpdateCheck } from './useUpdateCheck';
 
 /**
@@ -8,6 +8,7 @@ import { useUpdateCheck } from './useUpdateCheck';
  */
 export function UpdatesSection() {
   const { currentVersion, update, checking, checked, check } = useUpdateCheck();
+  if (!isNativeApp()) return null;
   return (
     <section aria-label="Updates" style={{ borderTop: '1px solid rgba(127,127,127,0.3)', paddingTop: 16, marginTop: 16 }}>
       <h3 style={{ margin: '0 0 8px', fontSize: 14 }}>Updates</h3>

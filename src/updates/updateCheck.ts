@@ -5,6 +5,12 @@ export const GITHUB_OWNER = 'marcusdhaynes';
 export const GITHUB_REPO = 'Subversion';
 /** Current app version, from package.json at rollout time. 'unknown' if the repo has none. */
 export const CURRENT_VERSION = '0.1.0'; // matches src-tauri/tauri.conf.json; CI stamps release builds
+export function isNativeApp(): boolean {
+  // Web apps never show update prompts; native shells only (Tauri/Capacitor).
+  if (typeof window === 'undefined') return false;
+  const w = window as any;
+  return '__TAURI_INTERNALS__' in w || '__TAURI__' in w || w.Capacitor?.isNativePlatform?.() === true;
+}
 export const LATEST_RELEASE_URL =
   `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/releases/latest`;
 
@@ -44,6 +50,7 @@ export function dismissVersion(version: string): void {
 }
 
 export async function fetchLatestRelease(): Promise<UpdateInfo | null> {
+  if (!isNativeApp()) return null;
   const res = await fetch(LATEST_RELEASE_URL, { headers: { Accept: 'application/vnd.github+json' } });
   if (!res.ok) return null;
   const data: any = await res.json();
@@ -75,7 +82,7 @@ export async function checkForUpdate(): Promise<UpdateInfo | null> {
  * Web builds reload afterwards so the new build takes over.
  */
 export function applyUpdate(info: UpdateInfo): void {
+  if (!isNativeApp()) return;
   const target = info.assetUrl ?? info.htmlUrl;
   try { window.open(target, '_blank', 'noopener'); } catch { /* noop */ }
-  if (!info.assetUrl && typeof location !== 'undefined') location.reload();
 }

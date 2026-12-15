@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { checkForUpdate, CURRENT_VERSION, type UpdateInfo } from './updateCheck';
+import { checkForUpdate, CURRENT_VERSION, isNativeApp, type UpdateInfo } from './updateCheck';
 
 export function useUpdateCheck() {
   const [update, setUpdate] = useState<UpdateInfo | null>(null);
@@ -7,6 +7,7 @@ export function useUpdateCheck() {
   const [checked, setChecked] = useState(false);
 
   const check = useCallback(async () => {
+    if (!isNativeApp()) { setChecked(true); return; }
     setChecking(true);
     try { setUpdate(await checkForUpdate()); }
     catch { setUpdate(null); }
