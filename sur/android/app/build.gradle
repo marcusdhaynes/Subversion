@@ -6,11 +6,11 @@ def bundledBuild = (project.findProperty('bundledBuild') ?: '0').toString()
 
 android {
     namespace 'com.somniel.sur.subversion'
-    compileSdk 35
+    compileSdk 37
     defaultConfig {
         applicationId 'com.marcusdhaynes.subversion'
         minSdk 26
-        targetSdk 35
+        targetSdk 37
         versionCode surVersionCode
         versionName '1.0.0'
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
