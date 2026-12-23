@@ -1,0 +1,78 @@
+name: Android boot-safe fixture and held signed APK identity audit
+on:
+  push:
+    branches: [verify/sur-boot-snapshot]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  fixture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: 24}
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '17'}
+      - uses: gradle/actions/setup-gradle@v4
+        with: {gradle-version: '8.9'}
+      - uses: android-actions/setup-android@v4
+        with: {packages: 'platform-tools platforms;android-35 build-tools;35.0.0'}
+      - name: Prepare bundled assets for isolated debug fixture
+        run: |
+          set -euo pipefail
+          bash sur/build-bundle.sh
+          mkdir -p sur/dist/bundle sur/android/app/src/main/assets/www
+          tar -xzf sur/dist/sur-bundle.tar.gz -C sur/dist/bundle
+          cp -R sur/dist/bundle/interface/. sur/android/app/src/main/assets/www/
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          script: gradle -p sur/android connectedDebugAndroidTest --no-daemon
+  held-identity:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: android-actions/setup-android@v4
+        with: {packages: 'platform-tools platforms;android-35 build-tools;35.0.0'}
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51315602217
+          artifact-ids: 17656160518
+          path: held
+      - name: Verify exact legacy and held candidate APK integrity (no install)
+        run: |
+          set -euo pipefail
+          mkdir -p baseline
+          curl --fail --location --retry 2 --proto '=https' -o baseline/Subversion-Android.apk https://github.com/marcusdhaynes/Subversion/releases/download/v0.1.20/Subversion-Android.apk
+          printf '%s  %s\n' '67cde5fef7af799cd737451c8da35dbeb6f7c0302445ff87826873fa8fca1a43' baseline/Subversion-Android.apk | sha256sum -c -
+          set -- $(find held -type f -name 'Subversion-android.apk')
+          test "$#" = 1
+          NEXT="$1"
+          sha256sum "$NEXT"
+          TOOLS="$ANDROID_HOME/build-tools/35.0.0"
+          EXPECTED='5471dc252d3480b2d1369825220f1a050c8ab435f543804ecc2763b36346db34'
+          for file in baseline/Subversion-Android.apk "$NEXT"; do
+            "$TOOLS/apksigner" verify --verbose --print-certs "$file" | tee /tmp/cert.txt
+            grep -q 'Verified using v2 scheme.*: true' /tmp/cert.txt
+            grep -q 'Verified using v3 scheme.*: true' /tmp/cert.txt
+            ACTUAL=$(grep -oE 'certificate SHA-256 digest: [0-9a-fA-F:]+' /tmp/cert.txt | sed 's/.*: //' | tr -d ':' | tr 'A-F' 'a-f' | sort -u)
+            test "$ACTUAL" = "$EXPECTED"
+            "$TOOLS/aapt" dump badging "$file" | tee /tmp/badging
+            grep -F "package: name='com.marcusdhaynes.subversion'" /tmp/badging
+            "$TOOLS/zipalign" -c -p 4 "$file"
+          done
+          BASE_CODE=$("$TOOLS/aapt" dump badging baseline/Subversion-Android.apk | sed -n "s/^package:.*versionCode='\([0-9]*\)'.*/\1/p")
+          NEXT_CODE=$("$TOOLS/aapt" dump badging "$NEXT" | sed -n "s/^package:.*versionCode='\([0-9]*\)'.*/\1/p")
+          test "$NEXT_CODE" -gt "$BASE_CODE"
+          echo "Identity/version match only, not an installed upgrade or feature parity test"
