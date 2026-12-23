@@ -12,14 +12,15 @@ public class MainActivity extends Activity {
     sur=new SurUpdater(this); sur.onBoot();
     web=new WebView(this); setContentView(web);
     WebSettings s=web.getSettings(); s.setJavaScriptEnabled(true); s.setDomStorageEnabled(true);
-    s.setAllowFileAccess(false); s.setAllowContentAccess(false); s.setMediaPlaybackRequiresUserGesture(false);
+    s.setAllowFileAccess(false); s.setAllowContentAccess(true); s.setJavaScriptCanOpenWindowsAutomatically(false); s.setSupportMultipleWindows(false); s.setMediaPlaybackRequiresUserGesture(false);
     web.setWebChromeClient(new WebChromeClient(){
       @Override public boolean onShowFileChooser(WebView v,ValueCallback<Uri[]> cb,FileChooserParams p){
+        if(v.getUrl()==null||!v.getUrl().startsWith("https://subversion.sur/"))return false;
         if(picker!=null)picker.onReceiveValue(null); picker=cb;
-        try{ startActivityForResult(p.createIntent(),42); return true; }
-        catch(Exception e){ picker=null; return false; } }
+        try{ startActivityForResult(p.createIntent().addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),42); return true; }
+        catch(Exception e){ picker=null; cb.onReceiveValue(null); return true; } }
       @Override public void onPermissionRequest(final PermissionRequest r){
-        runOnUiThread(()->r.grant(r.getResources())); } });
+        runOnUiThread(r::deny); } });
     web.setWebViewClient(new WebViewClient(){
       @Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest r){
         if(!"subversion.sur".equals(r.getUrl().getHost())) return null; // APIs = real network
@@ -38,7 +39,7 @@ public class MainActivity extends Activity {
     web.loadUrl("https://subversion.sur/index.html"+(tv?"?sur-tv=1":""));
     sur.checkAsync(); }
   @Override protected void onActivityResult(int q,int c,Intent d){ super.onActivityResult(q,c,d);
-    if(q==42&&picker!=null){ picker.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(c,d)); picker=null; } }
+    if(q==42&&picker!=null){ Uri[] values=WebChromeClient.FileChooserParams.parseResult(c,d); if(values!=null)for(Uri value:values)if(value==null||!"content".equals(value.getScheme())){values=null;break;} picker.onReceiveValue(values); picker=null; } }
   void scheduleHealth(){
     if(healthScheduled||!sur.provisional())return;
     healthScheduled=true;
