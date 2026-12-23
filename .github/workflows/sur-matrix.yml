@@ -4,18 +4,9 @@ on:
     branches: [sur-containers]
   workflow_dispatch:
     inputs:
-      version:
-        description: "Release version (tag becomes sur-v<version>)"
-        required: true
-        default: "0.1.0"
-      app_name:
-        description: "App display name"
-        required: true
-        default: "Subversion"
-      signed_android:
-        description: "Sign Android with keystore secrets (Pheme only)"
-        type: boolean
-        default: false
+      version: {description: 'SUR version', type: string, default: '0.1.0'}
+      app_name: {description: 'App name', type: string, default: 'Subversion'}
+      signed_android: {description: 'Android signed (asserted; build fails if unsigned)', type: boolean, default: true}
 permissions:
   contents: read
 jobs:
@@ -39,20 +30,27 @@ jobs:
       - uses: actions/download-artifact@v4
         with: {name: sur-bundle, path: sur/dist}
       - run: bash sur/android/build-apk.sh
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.SUBVERSION_ANDROID_STORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.SUBVERSION_ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.SUBVERSION_ANDROID_KEY_PASSWORD }}
+          ANDROID_CERT_SHA256: ${{ vars.SUBVERSION_ANDROID_CERT_SHA256 }}
       - uses: actions/upload-artifact@v4
         with:
           name: sur-android-apk
           path: sur/android/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
   desktop:
     needs: bundle
     strategy:
       fail-fast: false
       matrix:
         include:
-          - {os: ubuntu-24.04, artifact: sur-linux}
-          - {os: macos-latest, artifact: sur-macos}
-          - {os: windows-2022, artifact: sur-windows}
+          - {os: ubuntu-24.04, artifact: sur-linux, optional: false}
+          - {os: macos-latest, artifact: sur-macos, optional: true}
+          - {os: windows-2022, artifact: sur-windows, optional: false}
     runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.optional }}  # macOS optional: never blocks publish
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -63,3 +61,4 @@ jobs:
         with:
           name: ${{ matrix.artifact }}
           path: sur/desktop/dist/*
+          if-no-files-found: error
