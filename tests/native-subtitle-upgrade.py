@@ -3,7 +3,7 @@
 import hashlib,pathlib,re,subprocess,sys,tempfile,time,xml.etree.ElementTree as ET
 PKG="com.marcusdhaynes.subversion"
 FILE="fixture.en.srt"
-TITLE="fixture.en"
+TITLE="fixture"
 SMOKE_TITLE="FixtureA"
 ALPHA="Fixture subtitle alpha"
 BETA="Fixture subtitle beta"
@@ -109,7 +109,8 @@ def import_fixture():
   wait_text("Universal Subtitle Import Engine")
  click(["Click to browse or drag & drop any subtitle file here"],contains=True)
  choose_file()
- wait_text("Successfully imported 2 lines",timeout=60)
+ wait_text(TITLE,timeout=60)
+ wait_text(ALPHA,timeout=60);wait_text(BETA,timeout=60)
  print("PASS synthetic local SRT parsed two lines")
 def verify_project(title=TITLE,lines=True):
  launch();wait_text(title,timeout=60)
