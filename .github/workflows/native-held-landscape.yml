@@ -1,7 +1,7 @@
 name: Subversion exact held native tablet viewport acceptance
 on:
   push:
-    branches: [verify/subversion-held-keyboard-test]
+    branches: [verify/subversion-held-import-persistence]
 permissions:
   contents: read
   actions: read
@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: [34]
+        api: [35]
     steps:
       - uses: actions/checkout@v5
         with: {persist-credentials: false}
