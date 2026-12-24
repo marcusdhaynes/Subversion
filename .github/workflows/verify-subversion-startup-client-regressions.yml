@@ -1,0 +1,25 @@
+name: Subversion exact held client-only startup and update regressions
+on:
+  push:
+    branches: [verify/subversion-startup-client-regressions]
+    paths: [.github/workflows/verify-subversion-startup-client-regressions.yml]
+permissions:
+  contents: read
+jobs:
+  exact-client:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, fetch-depth: 0}
+      - uses: actions/setup-node@v4
+        with: {node-version: 24}
+      - name: No app changes from exact native candidate
+        run: test "$(git diff --name-only db86e2fcfcb2bacc27366e8036aa8cc9ffe63cc2 HEAD)" = '.github/workflows/verify-subversion-startup-client-regressions.yml'
+      - run: npm install --no-audit --no-fund
+      - name: Client typecheck with the existing project's NodeJS timeout declarations included (server excluded, full gate separately red)
+        run: |
+          printf '%s\n' '{"extends":"./tsconfig.json","compilerOptions":{"types":["vite/client","node"]},"include":["src/**/*"],"exclude":["server.ts","services/**"]}' > tsconfig.held-browser.json
+          npx --no-install tsc --noEmit -p tsconfig.held-browser.json
+      - name: Actual pure startup precedence and Windows APK update guard regressions
+        if: always()
+        run: node --experimental-strip-types --test scripts/test-windows-update-guard.mjs scripts/test-startup-restore.mjs
