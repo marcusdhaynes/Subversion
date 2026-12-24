@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { applyUpdate, dismissVersion, isDismissed, isNativeApp } from './updateCheck';
+import { applyUpdate, dismissVersion, isDismissed, supportsLegacyReleaseUpdater } from './updateCheck';
 import { useUpdateCheck } from './useUpdateCheck';
 
 /**
@@ -12,7 +12,7 @@ import { useUpdateCheck } from './useUpdateCheck';
 export function UpdateBanner() {
   const { update } = useUpdateCheck();
   const [hidden, setHidden] = useState(false);
-  if (!isNativeApp() || !update || hidden || isDismissed(update.version)) return null;
+  if (!supportsLegacyReleaseUpdater() || !update || hidden || isDismissed(update.version)) return null;
 
   return (
     <div style={{ position: 'fixed', top: 8, left: 0, right: 0, zIndex: 9999, display: 'flex', justifyContent: 'center', pointerEvents: 'none' }}>

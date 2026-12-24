@@ -1,0 +1,170 @@
+name: Subversion Windows local core and canonical authority qualification (held only)
+on:
+  push:
+    branches: [verify/subversion-windows-local-factory]
+permissions:
+  contents: read
+jobs:
+  source-authority:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, ref: 466290bbf0f2ab1bd86ba9315db501260f7484d3}
+      - uses: actions/setup-node@v4
+        with: {node-version: 24}
+      - run: npm install --no-audit --no-fund
+      - name: Rebuild current Pages and compare byte-exact actual canonical public assets
+        env:
+          GITHUB_PAGES: 'true'
+        run: |
+          npm run build:web
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          import assert from 'node:assert/strict';
+          import {createHash} from 'node:crypto';
+          const origin='https://marcusdhaynes.github.io/Subversion/', hash=b=>createHash('sha256').update(b).digest('hex');
+          const get=async (base,name)=>{const u=new URL(name,base);u.searchParams.set('verify',Date.now().toString());const r=await fetch(u,{redirect:'error',cache:'no-store',headers:{'Cache-Control':'no-cache'},signal:AbortSignal.timeout(25000)});assert.ok(r.ok,name+' HTTP '+r.status);assert.equal(new URL(r.url).origin,new URL(base).origin);return Buffer.from(await r.arrayBuffer())};
+          const local=fs.readFileSync('dist/index.html'),live=await get(origin,'');console.log('Canonical public index SHA',hash(live),'current rebuilt index SHA',hash(local));
+          assert.equal(hash(live),hash(local),'Canonical source drift; hold');
+          const files=[...fs.readdirSync('dist/assets').filter(x=>/\.(js|css|wasm)$/.test(x)).map(x=>'assets/'+x),'manifest.json','favicon.svg'];
+          assert.ok(files.length>=2);
+          for(const p of files){const a=fs.readFileSync('dist/'+p),b=await get(origin,p);assert.equal(hash(a),hash(b),p);console.log('Public exact',p,a.length,hash(a))}
+          console.log('Canonical public source exact current main 466290bbf0f2ab1bd86ba9315db501260f7484d3');
+          // Somniel mirror is diagnostic only; never modify or redirect.
+          try{const url='https://www.somniel.com/Subversion/';const r=await fetch(url,{redirect:'manual',cache:'no-store',signal:AbortSignal.timeout(12000)});let body=Buffer.from(await r.arrayBuffer());console.log('Somniel mirror HTTP',r.status,'same entry bytes?',hash(body)===hash(live),'redirect target',r.headers.get('location')||'none');}catch(e){console.log('Somniel mirror not verified:',e.message)}
+          NODE
+  source-typecheck:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, fetch-depth: 0}
+      - uses: actions/setup-node@v4
+        with: {node-version: 24}
+      - run: npm install --no-audit --no-fund
+      - name: Verify held-only scope against exact unchanged canonical main
+        run: |
+          git diff --name-only 466290bbf0f2ab1bd86ba9315db501260f7484d3 HEAD | sort > /tmp/actual
+          printf '%s\n' .github/workflows/verify-subversion-windows-local.yml scripts/qualify-subversion-windows-local.mjs scripts/test-windows-update-guard.mjs src/updates/UpdateBanner.tsx src/updates/UpdatesSection.tsx src/updates/updateCheck.ts src/updates/useUpdateCheck.ts | sort > /tmp/expected
+          diff -u /tmp/expected /tmp/actual
+          git diff --stat 466290bbf0f2ab1bd86ba9315db501260f7484d3 HEAD
+      - name: Full candidate typecheck (no failures suppressed)
+        run: npm run lint
+      - name: Windows APK-release guard and unchanged non-Windows behavior
+        run: node --experimental-strip-types --test scripts/test-windows-update-guard.mjs
+  native-windows:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: '24'}
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build authoritative app in existing Tauri identity (native EXE only)
+        env:
+          VITE_SUBVERSION_WINDOWS_FACTORY: 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          npm install --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { throw 'npm install failed' }
+          npx tauri icon app-icon.svg
+          if ($LASTEXITCODE -ne 0) { throw 'icon generation failed' }
+          npx tauri build --no-bundle --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { throw 'native build failed' }
+      - name: Pin unsigned candidate and exact built asset manifest
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $source=Get-Item -LiteralPath 'src-tauri/target/x86_64-pc-windows-msvc/release/subversion.exe'
+          if ($source.Length -lt 1000000) { throw 'Unexpected native executable size' }
+          $dir=Join-Path $env:RUNNER_TEMP 'exact-subversion-one-file'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          $exe=Join-Path $dir 'Subversion-windows-x64-unsigned-portable.exe'
+          Copy-Item -LiteralPath $source.FullName -Destination $exe
+          $hash=(Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          $bytes=[IO.File]::ReadAllBytes($exe); $pe=[BitConverter]::ToInt32($bytes,60)
+          if ($bytes[0] -ne 0x4d -or $bytes[1] -ne 0x5a -or [BitConverter]::ToUInt32($bytes,$pe) -ne 0x4550 -or [BitConverter]::ToUInt16($bytes,$pe+4) -ne 0x8664) { throw 'Expected native PE x64' }
+          Write-Host 'PASS verified native PE x64 header'
+          $sig=Get-AuthenticodeSignature $exe
+          if ($sig.Status -ne 'NotSigned') { throw 'Expected unsigned test candidate' }
+          if (@(Get-ChildItem -LiteralPath $dir -Force -Recurse -File).Count -ne 1) { throw 'Unexpected companion file' }
+          $ev=Join-Path $env:RUNNER_TEMP 'subversion-windows-evidence'
+          New-Item -ItemType Directory -Force $ev | Out-Null
+          Copy-Item 'package-lock.json' (Join-Path $ev 'resolved-package-lock.json')
+          Write-Host "Resolved dependency lock SHA256=$((Get-FileHash 'package-lock.json' -Algorithm SHA256).Hash)"
+          $base=(Resolve-Path 'dist').Path
+          $assets=@(Get-ChildItem -LiteralPath $base -Recurse -File | Sort-Object FullName | ForEach-Object {
+            [ordered]@{name=($_.FullName.Substring($base.Length+1) -replace '\\','/');bytes=$_.Length;sha=(Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()}
+          })
+          if ($assets.Count -lt 3) { throw 'Unexpected asset count' }
+          $assets | ConvertTo-Json -Depth 4 | Set-Content (Join-Path $ev 'asset-manifest.json') -Encoding utf8NoBOM
+          Write-Host "Exact held candidate unsigned SHA256=$hash size=$($source.Length) Authenticode=$($sig.Status); built assets=$($assets.Count)"
+          "EXACT_EXE=$exe","EXACT_EXE_SHA=$hash","SUBVERSION_EVIDENCE=$ev" | Out-File -Append $env:GITHUB_ENV
+      - name: Firewall deny and actual Windows WebView2 offline original SRT import/edit/export/reopen
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $exe=$env:EXACT_EXE
+          $dir=Split-Path -Parent $exe
+          $script=(Resolve-Path 'scripts/qualify-subversion-windows-local.mjs').Path
+          if ((Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant() -ne $env:EXACT_EXE_SHA) { throw 'Candidate bytes changed' }
+          $runtime=@(Get-ChildItem -LiteralPath "${env:ProgramFiles(x86)}\Microsoft\EdgeWebView\Application" -Filter msedgewebview2.exe -File -Recurse -ErrorAction SilentlyContinue)
+          $runtime+=@(Get-ChildItem -LiteralPath "$env:ProgramFiles\Microsoft\EdgeWebView\Application" -Filter msedgewebview2.exe -File -Recurse -ErrorAction SilentlyContinue)
+          $runtime=@($runtime|Sort-Object FullName -Unique)
+          if ($runtime.Count -lt 1) { throw 'Installed system WebView2 runtime not found' }
+          $old=@(Get-NetFirewallProfile | Select-Object Name,Enabled)
+          $rules=@()
+          $p=$null
+          try {
+            Set-NetFirewallProfile -Profile Domain,Private,Public -Enabled True
+            foreach($program in (@($exe)+@($runtime|ForEach-Object FullName))) {
+              $name='Subversion-offline-test-'+[guid]::NewGuid().ToString()
+              New-NetFirewallRule -Name $name -DisplayName $name -Direction Outbound -Action Block -Program $program -Profile Any -Enabled True | Out-Null
+              $rules+=$name
+              $r=Get-NetFirewallRule -Name $name
+              if ($r.Enabled -ne 'True' -or $r.Action -ne 'Block') { throw 'Cannot prove native egress deny' }
+            }
+            if (@(Get-NetFirewallProfile | Where-Object Enabled -ne 'True').Count -ne 0) { throw 'Firewall disabled' }
+            Write-Host "PASS: all profiles enabled; $($rules.Count) verified outbound app/runtime deny rules before launch"
+            $env:WEBVIEW2_USER_DATA_FOLDER=Join-Path $env:RUNNER_TEMP ('fresh-subversion-webview-'+[guid]::NewGuid())
+            foreach($phase in @('first','second')) {
+              $env:SUBVERSION_CDP_PORT=if($phase -eq 'first'){'19332'}else{'19333'}
+              $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="--disable-background-networking --disable-component-update --disable-sync --mute-audio --remote-debugging-port=$env:SUBVERSION_CDP_PORT --remote-debugging-address=127.0.0.1"
+              if (@(Get-ChildItem -LiteralPath $dir -Force -Recurse -File).Count -ne 1) { throw 'Unexpected companion files' }
+              $p=Start-Process -FilePath $exe -WorkingDirectory $dir -PassThru
+              $deadline=(Get-Date).AddSeconds(50)
+              do {
+                Start-Sleep -Milliseconds 500
+                $p.Refresh()
+                if ($p.HasExited) { throw 'Native process exited before window' }
+              } until ($p.MainWindowHandle -ne [IntPtr]::Zero -or (Get-Date)-gt $deadline)
+              if ($p.MainWindowHandle -eq [IntPtr]::Zero -or $p.MainWindowTitle -notmatch 'Subversion') { throw 'Expected native Subversion window absent' }
+              Write-Host "PASS: actual native hwnd=$($p.MainWindowHandle) title=$($p.MainWindowTitle) pid=$($p.Id) phase=$phase"
+              node $script $phase
+              if ($LASTEXITCODE -ne 0) { throw "Native WebView2 qualification failed $phase" }
+              if (!$p.CloseMainWindow()) { throw 'Native close unavailable' }
+              if (!$p.WaitForExit(15000)) { throw 'Native process failed graceful exit' }
+              if ($p.ExitCode -ne 0) { throw "Native close exit $($p.ExitCode)" }
+              Write-Host 'PASS: clean close exit 0'
+            }
+          } finally {
+            if ($p -and !$p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
+            foreach($name in $rules) { Remove-NetFirewallRule -Name $name -ErrorAction SilentlyContinue }
+            foreach($profile in $old) { Set-NetFirewallProfile -Profile $profile.Name -Enabled $profile.Enabled -ErrorAction SilentlyContinue }
+          }
+          "Held unsigned one-file EXE: $env:EXACT_EXE_SHA; installed WebView2 runtime required. Local synthetic subtitle edit/export only. No account, AI, media playback, collaboration, updater or release." | Out-File -Append $env:GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Subversion-Windows-offline-evidence
+          path: ${{ runner.temp }}/subversion-windows-evidence/
+          if-no-files-found: ignore
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: Subversion-Windows-x64-held-unsigned-EXE
+          path: ${{ runner.temp }}/exact-subversion-one-file/Subversion-windows-x64-unsigned-portable.exe
+          if-no-files-found: error
+          retention-days: 2

@@ -11,6 +11,20 @@ export function isNativeApp(): boolean {
   const w = window as any;
   return '__TAURI_INTERNALS__' in w || '__TAURI__' in w || w.Capacitor?.isNativePlatform?.() === true;
 }
+/** Windows portable factories do not have a qualified Windows update transport.
+ * Never feed the legacy APK-preferring release picker to Windows WebView2.
+ * The explicit marker belongs only to the isolated Windows factory build;
+ * the native UA check also protects an ordinary Windows Tauri build.
+ */
+export function isWindowsNativeApp(): boolean {
+  if (!isNativeApp()) return false;
+  if (import.meta.env?.VITE_SUBVERSION_WINDOWS_FACTORY === 'true') return true;
+  return typeof navigator !== 'undefined' &&
+    (/Windows NT/i.test(navigator.userAgent) || /^Win/i.test(navigator.platform));
+}
+export function supportsLegacyReleaseUpdater(): boolean {
+  return isNativeApp() && !isWindowsNativeApp();
+}
 export const LATEST_RELEASE_URL =
   `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/releases/latest`;
 
@@ -50,7 +64,7 @@ export function dismissVersion(version: string): void {
 }
 
 export async function fetchLatestRelease(): Promise<UpdateInfo | null> {
-  if (!isNativeApp()) return null;
+  if (!supportsLegacyReleaseUpdater()) return null;
   const res = await fetch(LATEST_RELEASE_URL, { headers: { Accept: 'application/vnd.github+json' } });
   if (!res.ok) return null;
   const data: any = await res.json();
@@ -82,7 +96,7 @@ export async function checkForUpdate(): Promise<UpdateInfo | null> {
  * Web builds reload afterwards so the new build takes over.
  */
 export function applyUpdate(info: UpdateInfo): void {
-  if (!isNativeApp()) return;
+  if (!supportsLegacyReleaseUpdater()) return;
   const target = info.assetUrl ?? info.htmlUrl;
   try { window.open(target, '_blank', 'noopener'); } catch { /* noop */ }
 }

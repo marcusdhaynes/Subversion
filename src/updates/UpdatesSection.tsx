@@ -1,5 +1,5 @@
 import React from 'react';
-import { applyUpdate, isNativeApp } from './updateCheck';
+import { applyUpdate, isNativeApp, isWindowsNativeApp } from './updateCheck';
 import { useUpdateCheck } from './useUpdateCheck';
 
 /**
@@ -9,6 +9,13 @@ import { useUpdateCheck } from './useUpdateCheck';
 export function UpdatesSection() {
   const { currentVersion, update, checking, checked, check } = useUpdateCheck();
   if (!isNativeApp()) return null;
+  if (isWindowsNativeApp()) return (
+    <section aria-label="Updates" style={{ borderTop: '1px solid rgba(127,127,127,0.3)', paddingTop: 16, marginTop: 16 }}>
+      <h3 style={{ margin: '0 0 8px', fontSize: 14 }}>Updates</h3>
+      <div style={{ fontSize: 13 }}>Current version: <strong>v{currentVersion}</strong></div>
+      <div style={{ fontSize: 13, marginTop: 4 }}>Automatic updates are unavailable for this Windows portable build.</div>
+    </section>
+  );
   return (
     <section aria-label="Updates" style={{ borderTop: '1px solid rgba(127,127,127,0.3)', paddingTop: 16, marginTop: 16 }}>
       <h3 style={{ margin: '0 0 8px', fontSize: 14 }}>Updates</h3>
