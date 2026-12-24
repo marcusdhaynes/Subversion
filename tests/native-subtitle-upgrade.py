@@ -132,12 +132,15 @@ def edit_title():
 def export_preview():
  adb("shell","input","swipe","1000","350","1000","800","400",check=False)
  click(["Export Subtitles"],contains=True)
- try:wait_text("Exporting 2 lines",timeout=8)
+ try:wait_text("Download .SRT",timeout=8)
  except AssertionError:
   keyboard_control("Export Subtitles")
-  wait_text("Exporting 2 lines")
- wait_text(ALPHA,scroll=True);wait_text(BETA,scroll=True)
- print("PASS native SRT export preview includes both synthetic lines")
+  wait_text("Download .SRT")
+ wait_text("Subtitles Transfer Hub")
+ # Require the full rendered export textarea exactly equals the original fixture,
+ # rather than a fragmented count label or underlying editor text.
+ assert any(visible(n) and n.get("text","").encode()==SRT for n in nodes()),"Rendered export bytes differ from fixture"
+ print("PASS native SRT export preview byte-perfect, both timestamps and cues")
 assert len(sys.argv)==3
 assert adb("get-serialno").strip().startswith("emulator-") and adb("shell","getprop","ro.kernel.qemu").strip()=="1"
 abis=adb("shell","getprop","ro.product.cpu.abilist").strip().split(",");print("emulator ABI",abis,"bridge",adb("shell","getprop","ro.dalvik.vm.native.bridge").strip())
