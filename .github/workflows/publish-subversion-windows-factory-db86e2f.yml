@@ -1,0 +1,143 @@
+name: Publish exact approved Subversion Windows unsigned local factory
+on:
+  push:
+    branches: [publish/subversion-windows-factory-db86e2f]
+    paths: [.github/workflows/publish-subversion-windows-factory-db86e2f.yml]
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: subversion-windows-factory-v0.1.0-db86e2f
+  cancel-in-progress: false
+jobs:
+  exact:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: marcusdhaynes/Subversion
+      SOURCE: db86e2fcfcb2bacc27366e8036aa8cc9ffe63cc2
+      AUDIT: d98db4d102a3d4d64e69639e8a898472892a7a51
+      TAG: windows-factory-v0.1.0-db86e2f
+      FILE: Subversion-windows-x64-unsigned-portable.exe
+      SHA: eb401fe8652fa7d4abb951613f7fe15d6c564f49e9a73983645ec1044ac1c533
+      BYTES: '3279360'
+      PREVIOUS_LATEST: '493184640'
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, fetch-depth: 0}
+      - name: Exact approved branch, source and original successful runtime/audit jobs
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = "$REPO"
+          test "$GITHUB_REF" = refs/heads/publish/subversion-windows-factory-db86e2f
+          git merge-base --is-ancestor "$SOURCE" "$AUDIT"
+          git merge-base --is-ancestor "$AUDIT" HEAD
+          test "$(git diff --name-only "$AUDIT" HEAD)" = .github/workflows/publish-subversion-windows-factory-db86e2f.yml
+          gh api "repos/$REPO/actions/runs/51558260655" | jq -e --arg s "$SOURCE" '.head_sha==$s and .status=="completed" and .conclusion=="failure"'
+          gh api "repos/$REPO/actions/jobs/159346784393" | jq -e '.run_id==51558260655 and .conclusion=="success" and any(.steps[];.name=="Firewall deny and actual Windows WebView2 offline original SRT import/edit/export/reopen" and .conclusion=="success")'
+          gh api "repos/$REPO/actions/jobs/159346783920" | jq -e '.run_id==51558260655 and .conclusion=="failure"'
+          gh api "repos/$REPO/actions/jobs/159346784452" | jq -e '.run_id==51558260655 and .conclusion=="failure" and any(.steps[];.name=="Verify held-only scope against exact unchanged canonical main" and .conclusion=="success")'
+          gh api "repos/$REPO/actions/jobs/159346784570" | jq -e '.run_id==51558260655 and .conclusion=="success" and any(.steps[];.name=="Rebuild current Pages and compare byte-exact actual canonical public assets" and .conclusion=="success")'
+          gh api "repos/$REPO/actions/runs/51558692071" | jq -e '.head_sha=="e177b9a88266a8034c162bb3f569e17e35a93f9f" and .conclusion=="success"'
+          gh api "repos/$REPO/actions/jobs/159348221132" | jq -e '.run_id==51558692071 and .conclusion=="success" and any(.steps[];.name=="Actual pure startup precedence and Windows APK update guard regressions" and .conclusion=="success")'
+          gh api "repos/$REPO/actions/runs/51559544001" | jq -e --arg s "$AUDIT" '.head_sha==$s and .conclusion=="success"'
+          gh api "repos/$REPO/actions/jobs/159351072359" | jq -e '.run_id==51559544001 and .conclusion=="success" and any(.steps[];.name=="Independently verify identical inherited full-source error, exact native regression and two actual SRT exports" and .conclusion=="success") and any(.steps[];.name=="Check proposed separate non-latest tag and all authenticated drafts (read only)" and .conclusion=="success")'
+      - name: Reverify immutable approved EXE and evidence archives and exact unsigned PE x64 bytes
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/subversion-publish"; mkdir -p "$work"
+          for spec in '17757346173 Subversion-Windows-x64-held-unsigned-EXE 1504215 924c61cc67d42814a797f4b4f90fe42969471112a5a06b6c7a22ae879198c317 app' '17756188496 Subversion-Windows-offline-evidence 395039 9504429bd87af0620db80c6f80de38d34c244aec8d073bd0e418398b962a5ae6 evidence'; do
+            read -r id name size digest stem <<< "$spec"
+            gh api "repos/$REPO/actions/artifacts/$id" | jq -e --argjson id "$id" --arg name "$name" --argjson size "$size" --arg digest "sha256:$digest" --arg source "$SOURCE" '.id==$id and .name==$name and .size_in_bytes==$size and .digest==$digest and .expired==false and .workflow_run.id==51558260655 and .workflow_run.head_sha==$source'
+            gh api --allow-escape-sequences "repos/$REPO/actions/artifacts/$id/zip" > "$work/$stem.zip"
+            test "$(stat -c %s "$work/$stem.zip")" = "$size"
+            echo "$digest  $work/$stem.zip" | sha256sum -c -
+          done
+          python3 - "$work" <<'PY'
+          import pathlib,hashlib,struct,zipfile,sys,os,json,re
+          w=pathlib.Path(sys.argv[1]); name=os.environ['FILE']; sha=os.environ['SHA']; size=int(os.environ['BYTES'])
+          with zipfile.ZipFile(w/'app.zip') as z:
+            assert z.namelist()==[name] and z.getinfo(name).file_size==size and z.testzip() is None
+            b=z.read(name)
+          assert len(b)==size and hashlib.sha256(b).hexdigest()==sha
+          pe=struct.unpack_from('<I',b,60)[0];opt=pe+24
+          assert b[:2]==b'MZ' and b[pe:pe+4]==b'PE\x00\x00' and struct.unpack_from('<H',b,pe+4)[0]==0x8664
+          assert struct.unpack_from('<H',b,opt)[0]==0x20b and struct.unpack_from('<I',b,opt+108)[0]>=5 and struct.unpack_from('<II',b,opt+112+8*4)==(0,0)
+          with zipfile.ZipFile(w/'evidence.zip') as z:
+            assert z.testzip() is None
+            assert set(z.namelist())=={'first/fixture_offline_en.srt','asset-manifest.json','first-state.json','first-export.png','fixture_offline.en.srt','native-synthetic-edited.png','native-synthetic-import.png','native-synthetic-reopen.png','native-windows-update-disabled.png','reopen/fixture_offline_en.srt','reopen-export.png','reopen-observations.json','resolved-package-lock.json'}
+            first=z.read('first/fixture_offline_en.srt'); second=z.read('reopen/fixture_offline_en.srt')
+            assert first==second and len(first)==128 and hashlib.sha256(first).hexdigest()=='8918b9d3abc17badf8b2e9f61502c26be3d8bafaeab0390423c568fa3a231a5d'
+            expected=json.loads(z.read('first-state.json'))['expected']
+            obs=json.loads(z.read('reopen-observations.json'))
+            assert len(obs)==20 and all(o['rows']==expected and o['cache']['lines']==expected for o in obs)
+            assert len(json.loads(z.read('asset-manifest.json')))==11
+          (w/name).write_bytes(b)
+          print('Exact approved standalone PE x64 unsigned:',name,len(b),sha)
+          PY
+      - name: Verify absent tag/release/all authenticated drafts and snapshot prior latest
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/subversion-publish"
+          for endpoint in "repos/$REPO/git/ref/tags/$TAG" "repos/$REPO/releases/tags/$TAG"; do
+            if gh api "$endpoint" > "$work/conflict.json" 2>"$work/conflict.err"; then
+              echo "Existing conflict at $endpoint; refusing overwrite" >&2; exit 1
+            fi
+            grep -q 'HTTP 404' "$work/conflict.err"
+          done
+          gh api --paginate "repos/$REPO/releases?per_page=100" | jq -se 'add' > "$work/releases-before.json"
+          jq -e --arg tag "$TAG" 'all(.tag_name!=$tag)' "$work/releases-before.json"
+          jq '[.[]|{id,tag_name,draft,prerelease}]|sort_by(.id)' "$work/releases-before.json" > "$work/prior-release-identities.json"
+          printf 'Authenticated release count and drafts: '; jq '{releases:length,drafts:([.[]|select(.draft)]|length)}' "$work/releases-before.json"
+          gh api "repos/$REPO/releases/latest" > "$work/latest-before.json"
+          jq -e --argjson id "$PREVIOUS_LATEST" '.id==$id and .tag_name=="sur-v0.1.0" and .draft==false' "$work/latest-before.json"
+      - name: Create unique approved draft and verify exact authenticated redownload
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/subversion-publish"
+          cat > "$work/notes.md" <<'EOF'
+          **Unsigned Windows x64 portable EXE — Subversion 0.1.0 local subtitle editor factory.**
+
+          Direct standalone executable, not a signed installer. Requires Windows x64 and Microsoft Edge WebView2 runtime. Windows SmartScreen may warn about an unsigned executable. No companion asset files are required.
+
+          Verified in actual Windows WebView2 with outbound network blocked: local SRT import, text and timestamp edit, actual SRT export, process close/reopen with stable 10-second hydration retaining edits, and second byte-identical export. Includes isolated startup local-cache precedence correction and Windows-only APK update guard.
+
+          Online translation, AI, collaboration, authentication, media playback and desktop automatic updates are not qualified. Existing inherited shared server TypeScript typecheck remains red (server.ts TS2345); unchanged exact main has identical error. Browser client typecheck and 9 regressions pass. This is not a SUR-updating desktop container. Existing web, Android and other release channels are unchanged.
+
+          Size: 3,279,360 bytes.
+          SHA-256: eb401fe8652fa7d4abb951613f7fe15d6c564f49e9a73983645ec1044ac1c533
+          Native/runtime qualification: https://github.com/marcusdhaynes/Subversion/actions/runs/51558260655/job/159346784393
+          Independent exact artifact audit: https://github.com/marcusdhaynes/Subversion/actions/runs/51559544001/job/159351072359
+          EOF
+          gh api -X POST "repos/$REPO/releases" -f tag_name="$TAG" -f target_commitish="$SOURCE" -f name='Subversion 0.1.0 — Windows x64 unsigned local SRT editor factory' -f body="$(cat "$work/notes.md")" -F draft=true -F prerelease=false -f make_latest=false > "$work/draft.json"
+          jq -e --arg tag "$TAG" --arg source "$SOURCE" '.draft==true and .tag_name==$tag and .target_commitish==$source and (.assets|length)==0' "$work/draft.json"
+          id="$(jq -r '.id' "$work/draft.json")"
+          upload="$(jq -r '.upload_url' "$work/draft.json" | cut -d'{' -f1)"
+          test "$upload" = "https://uploads.github.com/repos/$REPO/releases/$id/assets"
+          gh api -X POST "$upload?name=$FILE" -H 'Content-Type: application/octet-stream' --input "$work/$FILE" > "$work/asset.json"
+          jq -e --arg file "$FILE" --argjson size "$BYTES" --arg dig "sha256:$SHA" '.name==$file and .size==$size and .state=="uploaded" and .digest==$dig' "$work/asset.json"
+          aid="$(jq -r '.id' "$work/asset.json")"
+          gh api --allow-escape-sequences -H 'Accept: application/octet-stream' "repos/$REPO/releases/assets/$aid" > "$work/draft-download"
+          test "$(stat -c %s "$work/draft-download")" = "$BYTES"
+          echo "$SHA  $work/draft-download" | sha256sum -c -
+          gh api "repos/$REPO/releases/$id" | jq -e --arg tag "$TAG" --arg source "$SOURCE" --arg file "$FILE" --argjson aid "$aid" '.draft==true and .tag_name==$tag and .target_commitish==$source and (.assets|length)==1 and .assets[0].id==$aid and .assets[0].name==$file'
+          echo "$id" > "$work/id"; echo "$aid" > "$work/aid"
+      - name: Publish only exact verified draft non-latest and verify public unauthenticated raw bytes
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/subversion-publish"; id="$(cat "$work/id")"; aid="$(cat "$work/aid")"
+          gh api -X PATCH "repos/$REPO/releases/$id" -F draft=false -f make_latest=false > "$work/published.json"
+          url="https://github.com/$REPO/releases/download/$TAG/$FILE"
+          jq -e --arg tag "$TAG" --arg source "$SOURCE" --arg file "$FILE" --argjson aid "$aid" --argjson size "$BYTES" --arg dig "sha256:$SHA" --arg url "$url" '.draft==false and .prerelease==false and .tag_name==$tag and .target_commitish==$source and (.assets|length)==1 and .assets[0].id==$aid and .assets[0].name==$file and .assets[0].size==$size and .assets[0].digest==$dig and .assets[0].browser_download_url==$url' "$work/published.json"
+          gh api "repos/$REPO/git/ref/tags/$TAG" | jq -e --arg source "$SOURCE" '.object.type=="commit" and .object.sha==$source'
+          env -u GH_TOKEN -u GITHUB_TOKEN curl -q --fail --location --retry 4 --retry-delay 2 --proto '=https' -o "$work/public-download" "$url"
+          test "$(stat -c %s "$work/public-download")" = "$BYTES"
+          echo "$SHA  $work/public-download" | sha256sum -c -
+          gh api "repos/$REPO/releases/latest" > "$work/latest-after.json"
+          jq -e --argjson id "$PREVIOUS_LATEST" '.id==$id and .tag_name=="sur-v0.1.0" and .draft==false' "$work/latest-after.json"
+          gh api --paginate "repos/$REPO/releases?per_page=100" | jq -se 'add' > "$work/releases-after.json"
+          jq -e --argjson id "$id" --arg tag "$TAG" '([.[]|select(.id==$id and .tag_name==$tag and .draft==false)]|length)==1' "$work/releases-after.json"
+          jq --argjson id "$id" '[.[]|select(.id!=$id)|{id,tag_name,draft,prerelease}]|sort_by(.id)' "$work/releases-after.json" > "$work/unchanged-release-identities.json"
+          cmp "$work/prior-release-identities.json" "$work/unchanged-release-identities.json"
+          printf 'PASS published exact unsigned local factory only: %s\nRelease ID %s; asset ID %s; SHA256 %s; bytes %s; prior latest %s unchanged.\n' "$url" "$id" "$aid" "$SHA" "$BYTES" "$PREVIOUS_LATEST"
