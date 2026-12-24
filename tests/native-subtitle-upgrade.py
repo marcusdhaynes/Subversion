@@ -56,7 +56,7 @@ def wait_text(target,timeout=45,scroll=False):
    if dismiss_launcher():continue
    if any(visible(n) and any(target in v for v in lab(n)) for n in nodes()):return
   except (RuntimeError,ValueError,ET.ParseError):pass
-  if scroll and attempt%3==2:adb("shell","input","swipe","540","1900","540","850","400",check=False)
+  if scroll and attempt%3==2:adb("shell","input","swipe","1800","750","500","750","400",check=False)
   attempt+=1;time.sleep(.5)
  diagnostic("UI at text failure");raise AssertionError("Missing "+target)
 def launch():
@@ -64,7 +64,7 @@ def launch():
  assert component.startswith(PKG+"/")
  adb("logcat","-c")
  assert "Status: ok" in adb("shell","am","start","-W","-n",component)
- wait_text("Subtitle file name",timeout=70)
+ wait_text("Open Media Subtitle Database",timeout=70)
  crash_gate()
 def choose_file():
  seen=False;until=time.monotonic()+100;actions=0
@@ -99,9 +99,9 @@ def import_fixture():
  print("PASS synthetic local SRT parsed two lines")
 def verify_project():
  launch()
- wait_text(TITLE,timeout=60);wait_text(ALPHA,timeout=60);wait_text(BETA,timeout=60,scroll=True);crash_gate()
+ wait_text(TITLE,timeout=60);wait_text(ALPHA,timeout=60,scroll=True);wait_text(BETA,timeout=60,scroll=True);crash_gate()
 def export_preview():
- adb("shell","input","swipe","540","700","540","1900","400",check=False)
+ adb("shell","input","swipe","1000","350","1000","800","400",check=False)
  click(["Export Subtitles"],contains=True)
  wait_text("Exporting 2 lines")
  wait_text(ALPHA,scroll=True);wait_text(BETA,scroll=True)
@@ -114,6 +114,10 @@ assert "package:" not in adb("shell","pm","path",PKG,check=False)
 adb("shell","cmd","connectivity","airplane-mode","enable");adb("shell","svc","wifi","disable");adb("shell","svc","data","disable")
 assert adb("shell","settings","get","global","airplane_mode_on").strip()=="1"
 assert adb("shell","settings","get","global","wifi_on").strip()=="0"
+adb("shell","settings","put","system","accelerometer_rotation","0",check=False)
+adb("shell","settings","put","system","user_rotation","1",check=False)
+adb("shell","wm","user-rotation","lock","1",check=False)
+time.sleep(2)
 assert "Success" in adb("install",sys.argv[1])
 assert "primaryCpuAbi=arm64-v8a" in adb("shell","dumpsys","package",PKG)
 before=first()
