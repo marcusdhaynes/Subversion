@@ -2,9 +2,9 @@
 """Disposable emulator only. Native official→candidate, synthetic local subtitle, no accounts/network."""
 import hashlib,pathlib,re,subprocess,sys,tempfile,time,xml.etree.ElementTree as ET
 PKG="com.marcusdhaynes.subversion"
-FILE="subversion-fixture.en.srt"
-TITLE="subversion-fixture.en"
-SMOKE_TITLE="FixtureProjectLocal"
+FILE="fixture.en.srt"
+TITLE="fixture.en"
+SMOKE_TITLE="FixtureA"
 ALPHA="Fixture subtitle alpha"
 BETA="Fixture subtitle beta"
 SRT=("1\n00:00:01,000 --> 00:00:02,000\n"+ALPHA+"\n\n2\n00:00:03,000 --> 00:00:04,000\n"+BETA+"\n").encode()
@@ -109,7 +109,7 @@ def edit_title():
  if not adb("shell","input","keycombination","113","29",check=False):
   pass
  adb("shell","input","keyevent","KEYCODE_MOVE_END",check=False)
- for _ in range(100):adb("shell","input","keyevent","KEYCODE_DEL",check=False)
+ for _ in range(60):adb("shell","input","keyevent","KEYCODE_DEL",check=False)
  adb("shell","input","text",SMOKE_TITLE)
  adb("shell","input","keyevent","66")
  wait_text(SMOKE_TITLE,timeout=45)
