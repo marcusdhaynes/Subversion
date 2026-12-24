@@ -1,0 +1,37 @@
+name: Subversion official native offline preflight
+on:
+  push:
+    branches: [verify/subversion-official-offline-preflight]
+permissions:
+  contents: read
+jobs:
+  official:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with: {persist-credentials: false}
+      - uses: android-actions/setup-android@v4
+        with: {packages: 'platform-tools platforms;android-35 build-tools;35.0.0'}
+      - run: |
+          set -euo pipefail
+          curl --fail --location --retry 2 --proto '=https' -o "$RUNNER_TEMP/exact.apk" https://github.com/marcusdhaynes/Subversion/releases/download/v0.1.20/Subversion-Android.apk
+          printf '%s  %s\n' '67cde5fef7af799cd737451c8da35dbeb6f7c0302445ff87826873fa8fca1a43' "$RUNNER_TEMP/exact.apk" | sha256sum -c -
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          "$tools/apksigner" verify --verbose --print-certs "$RUNNER_TEMP/exact.apk" | tee "$RUNNER_TEMP/cert.txt"
+          grep -qi 'certificate SHA-256 digest: 5471dc252d3480b2d1369825220f1a050c8ab435f543804ecc2763b36346db34' "$RUNNER_TEMP/cert.txt"
+          grep -q 'Verified using v2 scheme.*: true' "$RUNNER_TEMP/cert.txt"
+          grep -q 'Verified using v3 scheme.*: true' "$RUNNER_TEMP/cert.txt"
+          "$tools/aapt" dump badging "$RUNNER_TEMP/exact.apk" | sed -n '1p' | grep "name='com.marcusdhaynes.subversion' versionCode='1020'"
+      - run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_5
+          disable-animations: true
+          script: python3 tests/native-subtitle-upgrade.py "$RUNNER_TEMP/exact.apk"
