@@ -1,7 +1,7 @@
-name: Subversion exact held native landscape acceptance
+name: Subversion exact held native tablet viewport acceptance
 on:
   push:
-    branches: [verify/subversion-held-landscape]
+    branches: [verify/subversion-held-tablet]
 permissions:
   contents: read
   actions: read
