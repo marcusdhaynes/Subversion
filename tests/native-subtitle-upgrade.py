@@ -89,11 +89,24 @@ def choose_file():
    else:time.sleep(1)
   except (RuntimeError,ValueError,ET.ParseError):time.sleep(1)
  diagnostic("Picker unresolved");raise AssertionError("Synthetic subtitle picker")
+def keyboard_control(label):
+ # Real hardware keyboard navigation; no injected JavaScript or app internals.
+ for step in range(44):
+  focused=[n for n in nodes() if n.get("focused")=="true" and n.get("package")==PKG]
+  print("keyboard focus",step,[lab(n) for n in focused])
+  if any(label in v for n in focused for v in lab(n)):
+   adb("shell","input","keyevent","KEYCODE_ENTER");return
+  adb("shell","input","keyevent","KEYCODE_TAB")
+ raise AssertionError("Keyboard could not focus "+label)
 def first():
  m=re.search(r"firstInstallTime=([^\n]+)",adb("shell","dumpsys","package",PKG));assert m;return m.group(1).strip()
 def import_fixture():
  click(["Import Any File","Import Subtitles"],contains=True)
- wait_text("Universal Subtitle Import Engine")
+ try:
+  wait_text("Universal Subtitle Import Engine",timeout=8)
+ except AssertionError:
+  keyboard_control("Import Subtitles")
+  wait_text("Universal Subtitle Import Engine")
  click(["Click to browse or drag & drop any subtitle file here"],contains=True)
  choose_file()
  wait_text("Successfully imported 2 lines",timeout=60)
@@ -109,7 +122,7 @@ def edit_title():
  if not adb("shell","input","keycombination","113","29",check=False):
   pass
  adb("shell","input","keyevent","KEYCODE_MOVE_END",check=False)
- for _ in range(60):adb("shell","input","keyevent","KEYCODE_DEL",check=False)
+ adb("shell","input","keyevent",*["KEYCODE_DEL"]*25,check=False)
  adb("shell","input","text",SMOKE_TITLE)
  adb("shell","input","keyevent","66")
  wait_text(SMOKE_TITLE,timeout=45)
@@ -118,7 +131,10 @@ def edit_title():
 def export_preview():
  adb("shell","input","swipe","1000","350","1000","800","400",check=False)
  click(["Export Subtitles"],contains=True)
- wait_text("Exporting 2 lines")
+ try:wait_text("Exporting 2 lines",timeout=8)
+ except AssertionError:
+  keyboard_control("Export Subtitles")
+  wait_text("Exporting 2 lines")
  wait_text(ALPHA,scroll=True);wait_text(BETA,scroll=True)
  print("PASS native SRT export preview includes both synthetic lines")
 assert len(sys.argv)==3
