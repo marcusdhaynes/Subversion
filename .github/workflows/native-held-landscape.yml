@@ -1,0 +1,54 @@
+name: Subversion exact held native landscape acceptance
+on:
+  push:
+    branches: [verify/subversion-held-landscape]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  emulator:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [34,35,36]
+    steps:
+      - uses: actions/checkout@v5
+        with: {persist-credentials: false}
+      - uses: actions/download-artifact@v4
+        with:
+          name: subversion-native-held-no-publication
+          run-id: 51500216590
+          github-token: ${{ github.token }}
+          repository: marcusdhaynes/Subversion
+          path: held
+      - uses: android-actions/setup-android@v4
+        with: {packages: 'platform-tools platforms;android-35 build-tools;35.0.0'}
+      - name: Verify exact held and baseline identity
+        run: |
+          set -euo pipefail
+          mkdir baseline
+          curl --fail --location --retry 2 --proto '=https' -o baseline/Subversion-Android.apk https://github.com/marcusdhaynes/Subversion/releases/download/v0.1.20/Subversion-Android.apk
+          echo '67cde5fef7af799cd737451c8da35dbeb6f7c0302445ff87826873fa8fca1a43  baseline/Subversion-Android.apk' | sha256sum -c -
+          echo '8fc50de0bb2ab418e977894503ebee909d876d7a56cfec3c248ece61804fd0a7  held/Subversion-unactivated-held.apk' | sha256sum -c -
+          test "$(cat held/source-commit.txt)" = c582cf3413a2f8032adbb9cd1f3579c2bf8232dc
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          for apk in baseline/Subversion-Android.apk held/Subversion-unactivated-held.apk; do
+            "$tools/apksigner" verify --verbose --print-certs "$apk" | tee /tmp/cert.txt
+            grep -qi 'certificate SHA-256 digest: 5471dc252d3480b2d1369825220f1a050c8ab435f543804ecc2763b36346db34' /tmp/cert.txt
+            grep -q 'Verified using v2 scheme.*: true' /tmp/cert.txt
+            grep -q 'Verified using v3 scheme.*: true' /tmp/cert.txt
+          done
+      - run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          script: python3 tests/native-subtitle-upgrade.py baseline/Subversion-Android.apk held/Subversion-unactivated-held.apk
