@@ -4,6 +4,7 @@ import hashlib,pathlib,re,subprocess,sys,tempfile,time,xml.etree.ElementTree as 
 PKG="com.marcusdhaynes.subversion"
 FILE="subversion-fixture.en.srt"
 TITLE="subversion-fixture.en"
+SMOKE_TITLE="FixtureProjectLocal"
 ALPHA="Fixture subtitle alpha"
 BETA="Fixture subtitle beta"
 SRT=("1\n00:00:01,000 --> 00:00:02,000\n"+ALPHA+"\n\n2\n00:00:03,000 --> 00:00:04,000\n"+BETA+"\n").encode()
@@ -97,9 +98,23 @@ def import_fixture():
  choose_file()
  wait_text("Successfully imported 2 lines",timeout=60)
  print("PASS synthetic local SRT parsed two lines")
-def verify_project():
- launch()
- wait_text(TITLE,timeout=60);wait_text(ALPHA,timeout=60,scroll=True);wait_text(BETA,timeout=60,scroll=True);crash_gate()
+def verify_project(title=TITLE,lines=True):
+ launch();wait_text(title,timeout=60)
+ if lines:
+  wait_text(ALPHA,timeout=60,scroll=True);wait_text(BETA,timeout=60,scroll=True)
+ crash_gate()
+def edit_title():
+ # Actual visible project input; explicit local UI editing, no state injection.
+ click(["Project Aurora"],contains=True)
+ if not adb("shell","input","keycombination","113","29",check=False):
+  pass
+ adb("shell","input","keyevent","KEYCODE_MOVE_END",check=False)
+ for _ in range(100):adb("shell","input","keyevent","KEYCODE_DEL",check=False)
+ adb("shell","input","text",SMOKE_TITLE)
+ adb("shell","input","keyevent","66")
+ wait_text(SMOKE_TITLE,timeout=45)
+ print("PASS baseline local project title edit through native UI")
+
 def export_preview():
  adb("shell","input","swipe","1000","350","1000","800","400",check=False)
  click(["Export Subtitles"],contains=True)
@@ -114,9 +129,11 @@ assert "package:" not in adb("shell","pm","path",PKG,check=False)
 adb("shell","cmd","connectivity","airplane-mode","enable");adb("shell","svc","wifi","disable");adb("shell","svc","data","disable")
 assert adb("shell","settings","get","global","airplane_mode_on").strip()=="1"
 assert adb("shell","settings","get","global","wifi_on").strip()=="0"
-adb("shell","settings","put","system","accelerometer_rotation","0",check=False)
-adb("shell","settings","put","system","user_rotation","1",check=False)
-adb("shell","wm","user-rotation","lock","1",check=False)
+# Larger tablet-like logical viewport on the disposable emulator only.
+# Original phone portrait toolbar is clipped; this is not a portrait UI claim.
+adb("shell","wm","size","1600x2200")
+adb("shell","wm","density","160")
+print("test viewport",adb("shell","wm","size").strip(),adb("shell","wm","density").strip())
 time.sleep(2)
 assert "Success" in adb("install",sys.argv[1])
 assert "primaryCpuAbi=arm64-v8a" in adb("shell","dumpsys","package",PKG)
@@ -129,16 +146,31 @@ with tempfile.TemporaryDirectory() as td:
    if i==19:raise
    time.sleep(2)
  adb("shell","am","broadcast","-a","android.intent.action.MEDIA_SCANNER_SCAN_FILE","-d","file:///sdcard/Download/"+FILE,check=False)
- launch();import_fixture()
- time.sleep(4);adb("shell","am","force-stop",PKG)
- verify_project();print("PASS baseline persisted synthetic project through restart")
+ launch();edit_title()
+ time.sleep(3);adb("shell","am","force-stop",PKG)
+ verify_project(SMOKE_TITLE,False);print("PASS baseline retained local edited title")
+ imported=False
+ try:
+  import_fixture()
+  time.sleep(4);adb("shell","am","force-stop",PKG)
+  verify_project();imported=True;print("PASS baseline persisted synthetic SRT project through restart")
+ except Exception as err:
+  print("Baseline SRT import UI gate failed:",str(err))
+  adb("shell","am","force-stop",PKG)
+  launch()
  adb("shell","am","force-stop",PKG)
  assert "Success" in adb("install","-r",sys.argv[2]);assert first()==before,"install time changed"
  assert "primaryCpuAbi=arm64-v8a" in adb("shell","dumpsys","package",PKG)
  assert "versionCode=1021" in adb("shell","dumpsys","package",PKG)
- verify_project();export_preview()
+ verify_project(TITLE if imported else SMOKE_TITLE,imported)
+ print("PASS exact signed native upgrade retained local synthetic project title and install identity")
+ if not imported:
+  import_fixture()
+  time.sleep(3);adb("shell","am","force-stop",PKG);verify_project()
+ export_preview()
  original=pathlib.Path(td)/"original.srt";adb("pull","/sdcard/Download/"+FILE,str(original))
  assert original.read_bytes()==SRT
  assert adb("shell","settings","get","global","airplane_mode_on").strip()=="1"
  assert adb("shell","settings","get","global","wifi_on").strip()=="0"
  print("PASS same-package/signer native .20→.21 preserved installation and original local SRT/project, offline import/view/restart/export preview; source_sha256="+hashlib.sha256(SRT).hexdigest())
+ assert imported,"Baseline SRT import/restart before upgrade not proven; title continuity and candidate import proof only"
