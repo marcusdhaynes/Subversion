@@ -106,7 +106,8 @@ def export_preview():
  wait_text("Exporting 2 lines")
  wait_text(ALPHA,scroll=True);wait_text(BETA,scroll=True)
  print("PASS native SRT export preview includes both synthetic lines")
-assert len(sys.argv)==3
+assert len(sys.argv) in (2,3)
+OFFICIAL_ONLY=len(sys.argv)==2
 assert adb("get-serialno").strip().startswith("emulator-") and adb("shell","getprop","ro.kernel.qemu").strip()=="1"
 abis=adb("shell","getprop","ro.product.cpu.abilist").strip().split(",");print("emulator ABI",abis,"bridge",adb("shell","getprop","ro.dalvik.vm.native.bridge").strip())
 assert "arm64-v8a" in abis,"ARM64 translation unavailable: no install attempted"
@@ -128,6 +129,12 @@ with tempfile.TemporaryDirectory() as td:
  launch();import_fixture()
  time.sleep(4);adb("shell","am","force-stop",PKG)
  verify_project();print("PASS baseline persisted synthetic project through restart")
+ if OFFICIAL_ONLY:
+  export_preview()
+  original=pathlib.Path(td)/"original.srt";adb("pull","/sdcard/Download/"+FILE,str(original))
+  assert original.read_bytes()==SRT
+  print("PASS exact official Subversion v20 native ARM64 synthetic local import/restart/export preview offline")
+  sys.exit(0)
  adb("shell","am","force-stop",PKG)
  assert "Success" in adb("install","-r",sys.argv[2]);assert first()==before,"install time changed"
  assert "primaryCpuAbi=arm64-v8a" in adb("shell","dumpsys","package",PKG)
