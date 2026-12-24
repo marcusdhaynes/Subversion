@@ -1,0 +1,126 @@
+name: Subversion native passive held qualification
+on:
+  push:
+    branches: [verify/subversion-native-passive-held]
+permissions:
+  contents: read
+jobs:
+  native-held:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v5
+        with: {fetch-depth: 0,persist-credentials: false}
+      - uses: actions/setup-node@v5
+        with: {node-version: '24'}
+      - run: node --test tests/passive-notice.test.mjs
+      - uses: actions/setup-java@v5
+        with: {distribution: temurin, java-version: '17'}
+      - uses: android-actions/setup-android@v4
+        with: {packages: platform-tools}
+      - uses: dtolnay/rust-toolchain@stable
+        with: {targets: aarch64-linux-android}
+      - name: Verify immutable baseline
+        run: |
+          set -euo pipefail
+          mkdir baseline
+          curl --fail --location --retry 2 --proto '=https' -o baseline/Subversion-Android.apk https://github.com/marcusdhaynes/Subversion/releases/download/v0.1.20/Subversion-Android.apk
+          echo '67cde5fef7af799cd737451c8da35dbeb6f7c0302445ff87826873fa8fca1a43  baseline/Subversion-Android.apk' | sha256sum -c -
+      - name: Stamp monotonic native candidate
+        run: |
+          python3 - <<'PY'
+          import json,re,pathlib
+          v="0.1.21"
+          for f in ["package.json","src-tauri/tauri.conf.json"]:
+            p=pathlib.Path(f);d=json.loads(p.read_text());d["version"]=v;p.write_text(json.dumps(d,indent=2)+"\n")
+          p=pathlib.Path("src/updates/updateCheck.ts");s=p.read_text()
+          t=re.sub(r"CURRENT_VERSION = ['\"][^'\"]+['\"]","CURRENT_VERSION = '"+v+"'",s,count=1)
+          assert t!=s;p.write_text(t)
+          PY
+      - run: npm install --no-audit --no-fund
+      - run: npx tauri icon app-icon.svg
+      - name: Select installed Android NDK
+        run: |
+          ndk_dir=$(find "$ANDROID_HOME/ndk" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          test -d "$ndk_dir";echo "NDK_HOME=$ndk_dir" >> "$GITHUB_ENV"
+      - run: npx tauri android init --ci
+      - run: npx tauri android build --apk --target aarch64
+      - name: Sign using existing official native signer route only (no publication)
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.SUBVERSION_ANDROID_STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.SUBVERSION_ANDROID_KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.SUBVERSION_ANDROID_KEY_ALIAS }}
+          CERT_SHA256: ${{ vars.SUBVERSION_ANDROID_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          test "$CERT_SHA256" = 5471dc252d3480b2d1369825220f1a050c8ab435f543804ecc2763b36346db34
+          test -n "$KEYSTORE_PASSWORD";test -n "$KEY_ALIAS";test -n "$KEY_PASSWORD"
+          mapfile -t apks < <(find src-tauri/gen/android/app/build/outputs/apk -type f -name '*unsigned.apk')
+          test "${#apks[@]}" = 1
+          TOOLS=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          trap 'rm -f "$RUNNER_TEMP/release.p12" "$RUNNER_TEMP/aligned.apk"' EXIT
+          base64 --decode .github/signing/subversion-release.p12.enc.b64 | openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -pass env:KEYSTORE_PASSWORD > "$RUNNER_TEMP/release.p12"
+          mkdir held
+          "$TOOLS/zipalign" -f -p 4 "${apks[0]}" "$RUNNER_TEMP/aligned.apk"
+          "$TOOLS/apksigner" sign --ks "$RUNNER_TEMP/release.p12" --ks-key-alias "$KEY_ALIAS" --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEY_PASSWORD --out held/Subversion-unactivated-held.apk "$RUNNER_TEMP/aligned.apk"
+          for file in baseline/Subversion-Android.apk held/Subversion-unactivated-held.apk; do
+            "$TOOLS/apksigner" verify --verbose --print-certs "$file" | tee /tmp/subversion-cert.txt
+            grep -q 'Verified using v2 scheme.*: true' /tmp/subversion-cert.txt
+            grep -q 'Verified using v3 scheme.*: true' /tmp/subversion-cert.txt
+            ACTUAL=$(grep -oE 'certificate SHA-256 digest: [0-9a-fA-F:]+' /tmp/subversion-cert.txt | sed 's/.*: //' | tr -d ':' | tr 'A-F' 'a-f' | sort -u)
+            test "$ACTUAL" = "$CERT_SHA256"
+            "$TOOLS/aapt" dump badging "$file" > /tmp/badging.txt
+            grep -F "package: name='com.marcusdhaynes.subversion'" /tmp/badging.txt
+            grep -F "native-code: 'arm64-v8a'" /tmp/badging.txt
+            grep -F "sdkVersion:'24'" /tmp/badging.txt
+            grep -F "targetSdkVersion:'37'" /tmp/badging.txt
+            "$TOOLS/zipalign" -c -p 4 "$file"
+            grep '^uses-permission' /tmp/badging.txt | sort > "$file.permissions"
+          done
+          diff baseline/Subversion-Android.apk.permissions held/Subversion-unactivated-held.apk.permissions
+          "$TOOLS/aapt" dump badging baseline/Subversion-Android.apk | sed -n '1p' | grep "versionCode='1020'"
+          "$TOOLS/aapt" dump badging held/Subversion-unactivated-held.apk | sed -n '1p' | grep "versionCode='1021'"
+          cmp <(unzip -Z1 baseline/Subversion-Android.apk | grep '^lib/arm64-v8a/' | sort) <(unzip -Z1 held/Subversion-unactivated-held.apk | grep '^lib/arm64-v8a/' | sort)
+          (cd held && sha256sum Subversion-unactivated-held.apk > SHA256SUMS && cat SHA256SUMS)
+          printf '%s\n' "$GITHUB_SHA" > held/source-commit.txt
+          printf '%s\n' 'Held native candidate; passive notice prototype disabled/unwired; not an updating release.' > held/README.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: subversion-native-held-no-publication
+          path: held/
+          retention-days: 7
+          if-no-files-found: error
+  emulator:
+    needs: native-held
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [34,35,36]
+    steps:
+      - uses: actions/checkout@v5
+        with: {persist-credentials: false}
+      - uses: actions/download-artifact@v4
+        with: {name: subversion-native-held-no-publication,path: held}
+      - uses: android-actions/setup-android@v4
+        with: {packages: 'platform-tools platforms;android-35 build-tools;35.0.0'}
+      - run: |
+          set -euo pipefail
+          mkdir baseline
+          curl --fail --location --retry 2 --proto '=https' -o baseline/Subversion-Android.apk https://github.com/marcusdhaynes/Subversion/releases/download/v0.1.20/Subversion-Android.apk
+          echo '67cde5fef7af799cd737451c8da35dbeb6f7c0302445ff87826873fa8fca1a43  baseline/Subversion-Android.apk' | sha256sum -c -
+          (cd held && sha256sum -c SHA256SUMS)
+      - name: Enable KVM access
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          script: python3 tests/native-subtitle-upgrade.py baseline/Subversion-Android.apk held/Subversion-unactivated-held.apk
