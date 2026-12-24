@@ -150,19 +150,22 @@ with tempfile.TemporaryDirectory() as td:
  time.sleep(3);adb("shell","am","force-stop",PKG)
  verify_project(SMOKE_TITLE,False);print("PASS baseline retained local edited title")
  imported=False
+ observed_title=SMOKE_TITLE
  try:
   import_fixture()
   time.sleep(4);adb("shell","am","force-stop",PKG)
-  verify_project();imported=True;print("PASS baseline persisted synthetic SRT project through restart")
+  verify_project();imported=True;observed_title=TITLE;print("PASS baseline persisted synthetic SRT project through restart")
  except Exception as err:
   print("Baseline SRT import UI gate failed:",str(err))
   adb("shell","am","force-stop",PKG)
   launch()
+  if any(visible(n) and any(TITLE in v for v in lab(n)) for n in nodes()):observed_title=TITLE
+  wait_text(observed_title)
  adb("shell","am","force-stop",PKG)
  assert "Success" in adb("install","-r",sys.argv[2]);assert first()==before,"install time changed"
  assert "primaryCpuAbi=arm64-v8a" in adb("shell","dumpsys","package",PKG)
  assert "versionCode=1021" in adb("shell","dumpsys","package",PKG)
- verify_project(TITLE if imported else SMOKE_TITLE,imported)
+ verify_project(observed_title,imported)
  print("PASS exact signed native upgrade retained local synthetic project title and install identity")
  if not imported:
   import_fixture()
