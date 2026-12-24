@@ -30,6 +30,7 @@ import { isLineInTargetLanguage } from './utils/languageChecker';
 import { SubtitleLine, FlagData, Character, SubtitleTrackType, SubtitleProject } from './types/subtitle';
 import { secondsToTimecode, timecodeToSeconds } from './utils/timecode';
 import { parseAnySubtitle } from './utils/subtitleParser';
+import { readPersistedStartupProject, keepLocalProjectAtStartup } from './utils/startupRestore';
 import {
   VideoSourceInfo,
   searchVideoForSubtitlesOrTranscript,
@@ -1445,6 +1446,15 @@ export default function App() {
         const matchingDbTrack =
           findTrackInDatabase(projectTitle, targetLang, targetType) ||
           findTrackInDatabase(cleanTitle, targetLang, targetType);
+
+        // The live editor has already hydrated the saved local project. A late
+        // server/database restore must never overwrite newer same-track edits
+        // (including dialogue and timecodes) or an edit made during startup.
+        if (!isMounted) return;
+        const latestLocal = readPersistedStartupProject(localStorage);
+        if (keepLocalProjectAtStartup(latestLocal, project, restoredProject, matchingDbTrack)) {
+          return;
+        }
 
         if (matchingDbTrack && matchingDbTrack.lines && matchingDbTrack.lines.length > 0) {
           // Track for target language exists in database: GUARANTEE its lines are the ones displayed below!

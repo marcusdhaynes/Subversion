@@ -44,13 +44,35 @@ jobs:
       - name: Verify held-only scope against exact unchanged canonical main
         run: |
           git diff --name-only 466290bbf0f2ab1bd86ba9315db501260f7484d3 HEAD | sort > /tmp/actual
-          printf '%s\n' .github/workflows/verify-subversion-windows-local.yml scripts/qualify-subversion-windows-local.mjs scripts/test-windows-update-guard.mjs src/updates/UpdateBanner.tsx src/updates/UpdatesSection.tsx src/updates/updateCheck.ts src/updates/useUpdateCheck.ts | sort > /tmp/expected
+          printf '%s\n' .github/workflows/verify-subversion-windows-local.yml scripts/qualify-subversion-windows-local.mjs scripts/test-startup-restore.mjs scripts/test-windows-update-guard.mjs src/App.tsx src/updates/UpdateBanner.tsx src/updates/UpdatesSection.tsx src/updates/updateCheck.ts src/updates/useUpdateCheck.ts src/utils/startupRestore.ts | sort > /tmp/expected
           diff -u /tmp/expected /tmp/actual
           git diff --stat 466290bbf0f2ab1bd86ba9315db501260f7484d3 HEAD
       - name: Full candidate typecheck (no failures suppressed)
         run: npm run lint
-      - name: Windows APK-release guard and unchanged non-Windows behavior
-        run: node --experimental-strip-types --test scripts/test-windows-update-guard.mjs
+  exact-canonical-baseline-typecheck:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, ref: 466290bbf0f2ab1bd86ba9315db501260f7484d3}
+      - uses: actions/setup-node@v4
+        with: {node-version: 24}
+      - run: npm install --no-audit --no-fund
+      - name: Exact unchanged main full typecheck (shared server error remains visible)
+        run: npm run lint
+  client-regressions:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: 24}
+      - run: npm install --no-audit --no-fund
+      - name: Actual browser client typecheck only, not a substitute for full server gate
+        run: |
+          printf '%s\n' '{"extends":"./tsconfig.json","include":["src/**/*"],"exclude":["server.ts","services/**"]}' > tsconfig.held-browser.json
+          npx --no-install tsc --noEmit -p tsconfig.held-browser.json
+      - name: Windows release guard and exact startup precedence regressions
+        run: node --experimental-strip-types --test scripts/test-windows-update-guard.mjs scripts/test-startup-restore.mjs
   native-windows:
     runs-on: windows-2022
     timeout-minutes: 30
