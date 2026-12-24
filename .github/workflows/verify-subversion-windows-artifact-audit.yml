@@ -1,0 +1,161 @@
+name: Subversion exact held Windows offline subtitle artifact audit (read only)
+on:
+  push:
+    branches: [verify/subversion-windows-artifact-audit]
+    paths: [.github/workflows/verify-subversion-windows-artifact-audit.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, fetch-depth: 0}
+      - name: Verify controlled source scope, exact patch and unchanged shared server and Android
+        run: |
+          set -euo pipefail
+          main=466290bbf0f2ab1bd86ba9315db501260f7484d3; fixed=db86e2fcfcb2bacc27366e8036aa8cc9ffe63cc2; before=d4cf3c5f6bacc0316ef7fcf91982c9490937c9f8; checks=e177b9a88266a8034c162bb3f569e17e35a93f9f
+          test "$(git diff --name-only "$fixed" HEAD)" = '.github/workflows/verify-subversion-windows-artifact-audit.yml'
+          git merge-base --is-ancestor "$before" "$fixed"
+          git merge-base --is-ancestor "$fixed" "$checks"
+          test "$(git diff --name-only "$fixed" "$checks")" = '.github/workflows/verify-subversion-startup-client-regressions.yml'
+          git diff --name-only "$main" "$fixed" | sort > /tmp/fixed-files
+          printf '%s\n' .github/workflows/verify-subversion-windows-local.yml scripts/qualify-subversion-windows-local.mjs scripts/test-startup-restore.mjs scripts/test-windows-update-guard.mjs src/App.tsx src/updates/UpdateBanner.tsx src/updates/UpdatesSection.tsx src/updates/updateCheck.ts src/updates/useUpdateCheck.ts src/utils/startupRestore.ts | sort > /tmp/expected
+          diff -u /tmp/expected /tmp/fixed-files
+          git diff --name-only "$before" "$fixed" | sort > /tmp/corrected-files
+          printf '%s\n' .github/workflows/verify-subversion-windows-local.yml scripts/test-startup-restore.mjs src/App.tsx src/utils/startupRestore.ts | sort > /tmp/expected-corrected
+          diff -u /tmp/expected-corrected /tmp/corrected-files
+          git diff --exit-code "$main" "$fixed" -- server.ts services/ src-tauri/ .github/workflows/android-release.yml .github/workflows/pages.yml .github/workflows/native.yml src/somniel/ src/hooks/useRealtimeSync.ts src/utils/mediaDatabase.ts src/utils/subtitleParser.ts package.json package-lock.json
+          test "$(git diff --numstat "$main" "$fixed" -- src/App.tsx)" = "$(printf '10\t0\tsrc/App.tsx')"
+          git diff "$main" "$fixed" -- src/App.tsx src/updates/updateCheck.ts
+          git diff --stat "$main" "$fixed"
+          echo 'PASS only startup local precedence and Windows-only updater guard plus fixture code; no server, other app, native package identity, Android or public deployment changes.'
+      - name: Retrieve exact before/after original job logs and immutable artifacts (read only)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          d="$RUNNER_TEMP/subversion-audit"; mkdir -p "$d"; cd "$d"; repo=repos/marcusdhaynes/Subversion
+          for spec in '51556909981 before-run' '51558260655 fixed-run' '51558692071 regression-run'; do
+            read -r id stem <<< "$spec"; gh api "$repo/actions/runs/$id" > "$stem.json"
+          done
+          for spec in '159342258184 before-native' '159346784393 fixed-native' '159346783920 baseline-typecheck' '159346784452 fixed-typecheck' '159346784468 superseded-client-config' '159346784570 authority' '159348221132 regressions'; do
+            read -r id stem <<< "$spec"
+            gh api "$repo/actions/jobs/$id" > "$stem.json"
+            gh api --allow-escape-sequences "$repo/actions/jobs/$id/logs" > "$stem.log"
+          done
+          for spec in '17755547820 before-evidence' '17757346173 fixed-exe' '17756188496 fixed-evidence'; do
+            read -r id stem <<< "$spec"
+            gh api "$repo/actions/artifacts/$id" > "$stem.json"
+            gh api --allow-escape-sequences "$repo/actions/artifacts/$id/zip" > "$stem.zip"
+          done
+      - name: Independently verify identical inherited full-source error, exact native regression and two actual SRT exports
+        run: |
+          python3 - <<'PY'
+          import pathlib,os,json,hashlib,struct,zipfile,re,io
+          d=pathlib.Path(os.environ['RUNNER_TEMP'])/'subversion-audit'
+          h=lambda b:hashlib.sha256(b).hexdigest()
+          load=lambda name:json.loads((d/(name+'.json')).read_text())
+          def log(name):
+            b=(d/(name+'.log')).read_bytes()
+            if b[:2]==b'PK':
+              with zipfile.ZipFile(io.BytesIO(b)) as z:
+                b=b'\n'.join(z.read(n) for n in z.namelist() if n.endswith('.txt') or n.endswith('.log'))
+            return re.sub(r'\x1b\[[0-9;]*[A-Za-z]','',b.decode('utf-8','replace'))
+          def run(name,id,head,status):
+            r=load(name);assert r['id']==id and r['head_sha']==head and r['status']=='completed' and r['conclusion']==status
+          run('before-run',51556909981,'d4cf3c5f6bacc0316ef7fcf91982c9490937c9f8','failure')
+          run('fixed-run',51558260655,'db86e2fcfcb2bacc27366e8036aa8cc9ffe63cc2','failure')
+          run('regression-run',51558692071,'e177b9a88266a8034c162bb3f569e17e35a93f9f','success')
+          def job(name,id,run_id,status,steps):
+            j=load(name);assert j['id']==id and j['run_id']==run_id and j['status']=='completed' and j['conclusion']==status
+            for step,result in steps:
+              assert any(x['name']==step and x['conclusion']==result for x in j['steps']),(name,step)
+          gate='Firewall deny and actual Windows WebView2 offline original SRT import/edit/export/reopen'
+          job('before-native',159342258184,51556909981,'failure',[(gate,'failure')])
+          job('fixed-native',159346784393,51558260655,'success',[('Build authoritative app in existing Tauri identity (native EXE only)','success'),('Pin unsigned candidate and exact built asset manifest','success'),(gate,'success')])
+          job('baseline-typecheck',159346783920,51558260655,'failure',[('Exact unchanged main full typecheck (shared server error remains visible)','failure')])
+          job('fixed-typecheck',159346784452,51558260655,'failure',[('Verify held-only scope against exact unchanged canonical main','success'),('Full candidate typecheck (no failures suppressed)','failure')])
+          job('superseded-client-config',159346784468,51558260655,'failure',[('Actual browser client typecheck only, not a substitute for full server gate','failure')])
+          job('authority',159346784570,51558260655,'success',[('Rebuild current Pages and compare byte-exact actual canonical public assets','success')])
+          job('regressions',159348221132,51558692071,'success',[('No app changes from exact native candidate','success'),("Client typecheck with the existing project's NodeJS timeout declarations included (server excluded, full gate separately red)",'success'),('Actual pure startup precedence and Windows APK update guard regressions','success')])
+          baseline_errors=re.findall(r'##\[error\]([^\r\n]+error TS\d+:[^\r\n]+)',log('baseline-typecheck'))
+          fixed_errors=re.findall(r'##\[error\]([^\r\n]+error TS\d+:[^\r\n]+)',log('fixed-typecheck'))
+          assert baseline_errors==fixed_errors and len(baseline_errors)==1 and baseline_errors[0].startswith('server.ts(23,50): error TS2345:'),(baseline_errors,fixed_errors)
+          print('Inherited full typecheck error remains exactly visible:',fixed_errors[0])
+          assert 'Cannot find namespace \'NodeJS\'' in log('superseded-client-config')
+          regression=log('regressions')
+          assert all(x in regression for x in ['edited local cache wins over older imported SRT database and same-track session','equal timestamp protects local and genuinely newer exact database is eligible','same-track identity is exact after suffix/spacing normalization','late startup cannot replace project changed while awaits were in flight','malformed cache discarded and newer valid duplicate selected','Windows native guard, no network and no APK or release page execution','ordinary Windows web remains non-native','existing Android picker semantics unchanged','other native platforms unchanged','tests 9','pass 9','fail 0'])
+          authority=log('authority')
+          assert 'Canonical public index SHA bac046568e46bcccc8b860cc68b4227c95676ae980f9345be9d967330ece2ea0' in authority and 'Canonical public source exact current main 466290bbf0f2ab1bd86ba9315db501260f7484d3' in authority
+          assert len(re.findall(r'Public exact (?:assets/|manifest.json|favicon.svg)',authority))>=10
+          before_native=log('before-native');after_native=log('fixed-native')
+          raw_sha='eb401fe8652fa7d4abb951613f7fe15d6c564f49e9a73983645ec1044ac1c533'
+          srt_sha='8918b9d3abc17badf8b2e9f61502c26be3d8bafaeab0390423c568fa3a231a5d'
+          assert all(x in before_native for x in ['PASS original synthetic local SRT file import, two exact rows','PASS actual local edits saved in current-project cache','PASS exact real downloaded SRT bytes=128 SHA256='+srt_sha,'Initial synthetic reopen rows','A green lantern sits on the desk.','A blue lantern sits on the desk.','SRT edits lost after actual reopen/stable hydration'])
+          assert all(x in after_native for x in ['PASS verified native PE x64 header','Exact held candidate unsigned SHA256='+raw_sha+' size=3279360 Authenticode=NotSigned; built assets=11','PASS: all profiles enabled; 2 verified outbound app/runtime deny rules before launch','PASS actual native local origin','PASS exact native embedded asset bytes 11','PASS original synthetic local SRT file import, two exact rows','PASS actual local edits saved in current-project cache','PASS actual Windows APK release path unavailable in settings','PASS real process close/reopen retained original edit and timestamp after 10-second stable hydration; exact export verified again','Artifact Subversion-Windows-x64-held-unsigned-EXE.zip successfully finalized. Artifact ID 17757346173'])
+          assert after_native.count('PASS exact real downloaded SRT bytes=128 SHA256='+srt_sha)>=2 and after_native.count('PASS: clean close exit 0')>=2
+          def archive(stem,id,name,run_id,head,size,digest):
+            m=load(stem);b=(d/(stem+'.zip')).read_bytes()
+            assert m['id']==id and m['name']==name and m['expired'] is False and m['workflow_run']['id']==run_id and m['workflow_run']['head_sha']==head
+            assert m['size_in_bytes']==len(b)==size and m['digest']=='sha256:'+digest and h(b)==digest
+            z=zipfile.ZipFile(io.BytesIO(b));assert z.testzip() is None
+            print('Exact immutable ZIP',id,name,len(b),h(b),'entries',z.namelist());return z
+          original='1\n00:00:01,000 --> 00:00:02,500\nA blue lantern sits on the desk.\n\n2\n00:00:04,250 --> 00:00:05,800\nThe small paper boat floats.\n'.encode()
+          edited='1\n00:00:01,200 --> 00:00:02,500\nA green lantern sits on the desk.\n\n2\n00:00:04,250 --> 00:00:05,800\nThe small paper boat floats.\n'.encode()
+          old_rows=[{'text':'A blue lantern sits on the desk.','start':'00:00:01.000','end':'00:00:02.500'},{'text':'The small paper boat floats.','start':'00:00:04.250','end':'00:00:05.800'}]
+          expected=[{'text':'A green lantern sits on the desk.','start':'00:00:01.200','end':'00:00:02.500'},old_rows[1]]
+          def inspect_evidence(z,corrected,log_text):
+            names=set(z.namelist())
+            wanted={'asset-manifest.json','resolved-package-lock.json','fixture_offline.en.srt','native-synthetic-import.png','native-synthetic-edited.png','native-windows-update-disabled.png','first-export.png','first-state.json','reopen-observations.json','native-synthetic-reopen.png'}
+            wanted.add('reopen-export.png' if corrected else 'failure-second.png')
+            exports=[p for p in names if p.startswith('first/') and p.endswith('.srt')];assert len(exports)==1
+            wanted.add(exports[0]);assert z.read(exports[0])==edited
+            if corrected:
+              second=[p for p in names if p.startswith('reopen/') and p.endswith('.srt')];assert len(second)==1
+              wanted.add(second[0]);assert z.read(second[0])==edited
+            assert names==wanted,(names,wanted)
+            assert z.read('fixture_offline.en.srt')==original and len(edited)==128 and h(edited)==srt_sha
+            state=json.loads(z.read('first-state.json'));assert state['expected']==expected
+            observations=json.loads(z.read('reopen-observations.json'));assert len(observations)==20 and observations[0]['rows']==expected
+            if corrected:
+              assert all(o['rows']==expected and o['cache']['lines']==expected for o in observations)
+            else:
+              assert observations[-1]['rows']==old_rows and observations[-1]['cache']['lines']==old_rows
+            assets=json.loads(z.read('asset-manifest.json'));assert len(assets)==11 and any(x['name']=='index.html' for x in assets) and all(x['bytes']>0 and re.fullmatch('[0-9a-f]{64}',x['sha']) for x in assets)
+            lock=h(z.read('resolved-package-lock.json'));assert 'Resolved dependency lock SHA256='+lock.upper() in log_text or 'Resolved dependency lock SHA256='+lock in log_text
+            for p in sorted(names):
+              if p.endswith('.png'):
+                b=z.read(p);assert b[:8]==b'\x89PNG\r\n\x1a\n' and b[12:16]==b'IHDR'
+                width,height=struct.unpack_from('>II',b,16);assert width>100 and height>100
+                print('Native synthetic screenshot',p,width,height,h(b))
+            print('Synthetic proof', 'FIXED: all 20 observations stable, BOTH identical actual SRT exports' if corrected else 'BASELINE: initial edits correct, later stale imported values overwrote cache',h(edited))
+          with archive('before-evidence',17755547820,'Subversion-Windows-offline-evidence',51556909981,'d4cf3c5f6bacc0316ef7fcf91982c9490937c9f8',363110,'aeece34e751fbb53ac0b34573d330fc8e6e1c3264d9b1ff24ee7b5cfdc482d7d') as z:
+            inspect_evidence(z,False,before_native)
+          with archive('fixed-evidence',17756188496,'Subversion-Windows-offline-evidence',51558260655,'db86e2fcfcb2bacc27366e8036aa8cc9ffe63cc2',395039,'9504429bd87af0620db80c6f80de38d34c244aec8d073bd0e418398b962a5ae6') as z:
+            inspect_evidence(z,True,after_native)
+          name='Subversion-windows-x64-unsigned-portable.exe'
+          with archive('fixed-exe',17757346173,'Subversion-Windows-x64-held-unsigned-EXE',51558260655,'db86e2fcfcb2bacc27366e8036aa8cc9ffe63cc2',1504215,'924c61cc67d42814a797f4b4f90fe42969471112a5a06b6c7a22ae879198c317') as z:
+            assert z.namelist()==[name];b=z.read(name);assert len(b)==3279360 and h(b)==raw_sha
+            pe=struct.unpack_from('<I',b,60)[0];opt=pe+24
+            assert b[:2]==b'MZ' and b[pe:pe+4]==b'PE\x00\x00' and struct.unpack_from('<H',b,pe+4)[0]==0x8664
+            assert struct.unpack_from('<H',b,opt)[0]==0x20b and struct.unpack_from('<I',b,opt+108)[0]>=5 and struct.unpack_from('<II',b,opt+112+8*4)==(0,0)
+            print('Exact single PE x64 unsigned executable, no companions',len(b),h(b))
+          print('PASS controlled source, exact before/after runtime, immutable artifact and all evidence; overall full shared-server typecheck remains RED, local client gates GREEN. No publication.')
+          PY
+      - name: Check proposed separate non-latest tag and all authenticated drafts (read only)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=windows-factory-v0.1.0-db86e2f
+          for p in "git/ref/tags/$tag" "releases/tags/$tag"; do
+            if gh api "repos/marcusdhaynes/Subversion/$p" > /tmp/conflict.json 2>/tmp/conflict.err; then echo 'Already exists; hold'; exit 1; fi
+            grep -q 'HTTP 404' /tmp/conflict.err
+          done
+          gh api --paginate 'repos/marcusdhaynes/Subversion/releases?per_page=100' | jq -se --arg t "$tag" 'add|all(.tag_name!=$t)'
+          gh api 'repos/marcusdhaynes/Subversion/releases/latest' | jq -e '.id==493184640 and .tag_name=="sur-v0.1.0" and .draft==false'
+          echo "Proposed unused non-latest tag $tag (not created)."
+          echo "Unsigned Windows x64 portable WebView2 local SRT import, edit, reopen and export only; online translation/AI/collaboration/auth, media playback and desktop updates not qualified. Existing inherited shared-server TypeScript error remains visible, browser client and actual native gates passed. No publication."
