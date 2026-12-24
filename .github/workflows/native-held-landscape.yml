@@ -1,7 +1,7 @@
 name: Subversion exact held native tablet viewport acceptance
 on:
   push:
-    branches: [verify/subversion-held-tablet]
+    branches: [verify/subversion-held-tablet-short]
 permissions:
   contents: read
   actions: read
