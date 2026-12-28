@@ -1,0 +1,19 @@
+name: Qualify hosted Shellagram owner opt-in
+on:
+  push:
+    branches: [owner-consent-release]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  owner-consent:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --prefix "$RUNNER_TEMP/owner-consent-test" --no-audit --no-fund typescript@5.8.3
+      - run: OWNER_TYPESCRIPT="$RUNNER_TEMP/owner-consent-test/node_modules/typescript/lib/typescript.js" node --test test/somniel-owner-consent.test.mjs

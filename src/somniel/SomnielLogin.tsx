@@ -27,6 +27,9 @@ const CALLBACK = 'https://marcusdhaynes.github.io/Somniel/somniel-login/account/
 const SESSION_KEY = 'subversion.somniel.session.v1';
 const PENDING_KEY = 'subversion.oauth.pending.v1';
 const RETURN_PARAM = 'subversion_oauth';
+const OWNER_APP_ID = 'subversion-pages';
+const OWNER_CALLBACK = 'https://marcusdhaynes.github.io/Subversion/';
+const OWNER_MODULES = 'https://marcusdhaynes.github.io/Somniel/somniel-login/v1/';
 
 type AnyModule = Record<string, any>;
 
@@ -35,6 +38,7 @@ let identity: any = null;
 let somnielUser: any = null;
 let authError = '';
 let initPromise: Promise<void> | null = null;
+let ownerAdapterPromise: Promise<any> | null = null;
 
 function loadModules() {
   if (!modulesPromise) {
@@ -63,16 +67,49 @@ async function getIdentity() {
   return identity;
 }
 
+// Optional hosted owner authorization: no change to ordinary or native sign-in.
+function getOwnerAdapter(account: any): Promise<any> {
+  if (typeof window === 'undefined' || window.top !== window ||
+      location.origin + location.pathname !== OWNER_CALLBACK) return Promise.resolve(null);
+  if (!ownerAdapterPromise) {
+    ownerAdapterPromise = (async () => {
+      try {
+        const stamp = '?load=' + Date.now();
+        const [client, config] = await Promise.all([
+          import(/* @vite-ignore */ OWNER_MODULES + 'direct-owner-consent-client.mjs' + stamp),
+          import(/* @vite-ignore */ OWNER_MODULES + 'shellagram-owner-consent-config.mjs' + stamp),
+        ]);
+        const capability = config.qualifiedShellagramOwnerConsent(OWNER_APP_ID, OWNER_CALLBACK);
+        if (!capability || typeof client.createDirectOwnerConsentAdapter !== 'function') return null;
+        return client.createDirectOwnerConsentAdapter({
+          ...capability, identity: account, storage: sessionStorage,
+          appId: OWNER_APP_ID, callback: OWNER_CALLBACK,
+          postLaunch: ({ action, launch }: { action: string; launch: string }) => {
+            const form = document.createElement('form');
+            form.method = 'POST'; form.action = action; form.hidden = true;
+            const input = document.createElement('input');
+            input.type = 'hidden'; input.name = 'launch'; input.value = launch;
+            form.append(input); document.body.append(form); form.submit();
+          },
+        });
+      } catch { return null; }
+    })();
+  }
+  return Promise.race([ownerAdapterPromise, new Promise(resolve => setTimeout(() => resolve(null), 4000))]);
+}
+
 const encode = (bytes: Uint8Array) =>
   btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 
-async function beginOAuth(provider: string) {
+async function beginOAuth(provider: string, ownerRequested = false) {
   const verifier = encode(crypto.getRandomValues(new Uint8Array(32)));
   const nonce = encode(crypto.getRandomValues(new Uint8Array(24)));
   const challenge = encode(new Uint8Array(
     await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)),
   ));
-  const pending = JSON.stringify({ verifier, nonce, started: Date.now() });
+  const adapter = await getOwnerAdapter(await getIdentity());
+  const ownerCaptured = adapter?.capture({ requested: ownerRequested, provider, challenge }) === true;
+  const pending = JSON.stringify({ verifier, nonce, started: Date.now(), provider, ownerCaptured });
   try { sessionStorage.setItem(PENDING_KEY, pending); } catch { /* storage unavailable */ }
   try { localStorage.setItem(PENDING_KEY, pending); } catch { /* storage unavailable */ }
   const params = new URLSearchParams({
@@ -82,6 +119,7 @@ async function beginOAuth(provider: string) {
     provider,
     challenge,
   });
+  if (ownerCaptured) params.set('owner_consent', '1');
   location.assign(CALLBACK + '#' + params.toString());
 }
 
@@ -96,12 +134,21 @@ export function initSomnielLogin(): void {
     try {
       const url = new URL(location.href);
       const account = await getIdentity();
-      if (url.searchParams.has(RETURN_PARAM)) {
+      if (url.searchParams.has('shellagram_result') || url.searchParams.has('shellagram_state')) {
+        const adapter = await getOwnerAdapter(account);
+        const returned = url.href;
+        url.searchParams.delete('shellagram_result'); url.searchParams.delete('shellagram_state');
+        history.replaceState(null, '', url.pathname + url.search + url.hash);
+        await account.restore();
+        if (account.signedIn && adapter) await adapter.completeOwnerReturn(returned);
+        else adapter?.clear();
+      } else if (url.searchParams.has(RETURN_PARAM)) {
         const nonce = url.searchParams.get(RETURN_PARAM);
         const code = url.searchParams.get('code');
         const failed = url.searchParams.has('error');
         let pending: any = null;
         try { pending = JSON.parse(sessionStorage.getItem(PENDING_KEY) || localStorage.getItem(PENDING_KEY) || 'null'); } catch { pending = null; }
+        const adapter = pending?.ownerCaptured === true ? await getOwnerAdapter(account) : null;
         try { sessionStorage.removeItem(PENDING_KEY); } catch { /* ignore */ }
         try { localStorage.removeItem(PENDING_KEY); } catch { /* ignore */ }
         for (const key of [RETURN_PARAM, 'code', 'error', 'error_description']) url.searchParams.delete(key);
@@ -112,9 +159,15 @@ export function initSomnielLogin(): void {
           !Number.isFinite(pending.started) || Date.now() - pending.started < 0 ||
           Date.now() - pending.started > 600000
         ) {
+          adapter?.clear();
           throw new Error('Somniel sign-in could not be completed. Open Somniel Login and try again.');
         }
-        await account.exchangeCode(code, pending.verifier);
+        try { await account.exchangeCode(code, pending.verifier); }
+        catch (error) { adapter?.clear(); throw error; }
+        if (adapter) {
+          const result = await adapter.afterPkce({ provider: pending.provider, verifier: pending.verifier, verifiedSignIn: true });
+          if (result.kind === 'approval-pending') return;
+        }
       } else {
         await account.restore();
       }
@@ -153,10 +206,13 @@ export function SomnielLoginPanel({ className }: { className?: string }) {
         if (initPromise) await initPromise;
         if (cancelled || !root.isConnected) return;
         setFailed(false);
-        panel.mountSomnielLogin(root, {
+        const ownerAdapter = await getOwnerAdapter(account);
+        if (cancelled || !root.isConnected) return;
+        const mounted = panel.mountSomnielLogin(root, {
           appName: 'your Subversion workspace',
           compact: true,
           inlineAccount: true,
+          shellagramConsent: ownerAdapter ? { officialOwnerApprovalReady: true, startOfficialOwnerApproval: (args: any) => ownerAdapter.afterPkce(args) } : null,
         });
         root.dataset.somnielVersion = panel.VERSION || '';
         root.dataset.somnielSource = 'live';
@@ -180,12 +236,13 @@ export function SomnielLoginPanel({ className }: { className?: string }) {
           panel.applyProviderAvailability(root, available);
         }
         for (const button of root.querySelectorAll('[data-provider]')) {
-          (button as HTMLButtonElement).addEventListener('click', async () => {
+          (button as HTMLButtonElement).addEventListener('click', async (event) => {
             const provider = (button as HTMLElement).dataset.provider;
             if (!provider || (button as HTMLButtonElement).disabled) return;
+            const ownerRequested = mounted?.shellagramConsent?.takeIntent(provider, event) === true;
             try {
               setStatus('');
-              await beginOAuth(provider);
+              await beginOAuth(provider, ownerRequested);
             } catch (err: any) {
               setStatus(err?.message || 'Sign-in could not be started.');
             }
